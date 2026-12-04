@@ -136,6 +136,28 @@ pub fn open_db(root: &Path) -> Result<Connection, String> {
             key   TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS bot_profiles (
+            bot_id               TEXT PRIMARY KEY,
+            name                 TEXT NOT NULL,
+            avatar               TEXT NOT NULL DEFAULT '🤖',
+            tagline              TEXT NOT NULL DEFAULT '',
+            persona_prompt       TEXT NOT NULL DEFAULT '',
+            knowledge_project_id TEXT NOT NULL,
+            agent_id             TEXT NOT NULL,
+            share_global_memory  INTEGER NOT NULL DEFAULT 1,
+            created_at           TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS import_history (
+            source_path  TEXT NOT NULL,
+            target_kind  TEXT NOT NULL,
+            target_scope TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            everos_id    TEXT,
+            imported_at  TEXT NOT NULL,
+            PRIMARY KEY (source_path, target_kind, target_scope)
+        );
         ",
     )
     .map_err(|e| format!("初始化治理数据库表失败: {e}"))?;

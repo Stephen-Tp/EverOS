@@ -299,3 +299,113 @@ export interface GitCommitDiff {
   message: string;
   lines: GitDiffLine[];
 }
+
+// ── M3/M4: Multi-Bot Spaces, Knowledge Base & Connectors ─────────────────────
+
+export interface BotProfile {
+  botId: string;
+  name: string;
+  avatar: string;
+  tagline: string;
+  personaPrompt: string;
+  knowledgeProjectId: string;
+  agentId: string;
+  shareGlobalMemory: boolean;
+  createdAt: string;
+}
+
+export interface UpsertBotRequest {
+  botId?: string | null;
+  name: string;
+  avatar?: string | null;
+  tagline?: string | null;
+  personaPrompt?: string | null;
+  shareGlobalMemory?: boolean | null;
+}
+
+export interface TaxonomyCategory {
+  id: string;
+  description: string;
+  documentCount: number;
+}
+
+export interface KnowledgeDocumentSummary {
+  docId: string;
+  categoryId: string;
+  title: string;
+  summary: string;
+  topicCount: number;
+  sourceName: string | null;
+  sourcePath: string | null;
+  relDir: string;
+  ingestMode: string;
+  updatedAt: string | null;
+}
+
+export interface KnowledgeTopicItem {
+  topicId: string;
+  topicName: string;
+  topicPath: string;
+  depth: number;
+  summary: string;
+  content: string;
+  relPath: string;
+  labels: string[];
+}
+
+export interface KnowledgeDocumentDetail {
+  doc: KnowledgeDocumentSummary;
+  topics: KnowledgeTopicItem[];
+  originalFilePath: string | null;
+}
+
+export interface KnowledgeImportOutcome {
+  imported: number;
+  skippedUnchanged: number;
+  blockedByPrivacy: number;
+  failed: string[];
+  mode: string;
+  commitHash: string | null;
+}
+
+export interface BotKnowledgeSearchResult {
+  hits: UnifiedKnowledgeHit[];
+  degraded: boolean;
+}
+
+export interface ScannedSession {
+  path: string;
+  sourceAgent: string;
+  title: string;
+  messageCount: number;
+  sizeBytes: number;
+  modifiedAt: string;
+  alreadyImported: boolean;
+}
+
+export interface SessionImportReport {
+  imported: number;
+  skippedAlreadyImported: number;
+  blockedByPrivacy: number;
+  failed: string[];
+  commitHash: string | null;
+}
+
+export interface ScannedObsidianFile {
+  path: string;
+  relPath: string;
+  title: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  alreadyImported: boolean;
+}
+
+export interface AgentMcpStatus {
+  agentId: string;
+  name: string;
+  detected: boolean;
+  configPath: string;
+  everosInstalled: boolean;
+  canAutoInstall: boolean;
+  manualSnippet: string;
+}

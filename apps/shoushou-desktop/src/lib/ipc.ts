@@ -1,5 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AgentMcpStatus,
+  BotKnowledgeSearchResult,
+  BotProfile,
   ControlledRunReport,
   DesktopConfig,
   DoNotRecordItem,
@@ -10,6 +13,9 @@ import type {
   GovernanceOverview,
   IngressFilterOutcome,
   IngressRule,
+  KnowledgeDocumentDetail,
+  KnowledgeDocumentSummary,
+  KnowledgeImportOutcome,
   LoadedConfigPayload,
   MemoryHubSnapshot,
   MemoryLock,
@@ -22,8 +28,13 @@ import type {
   QuickAddMemoryResult,
   ResolveSuggestionRequest,
   ReviewMode,
+  ScannedObsidianFile,
+  ScannedSession,
+  SessionImportReport,
   StorageValidationResult,
+  TaxonomyCategory,
   UnifiedSearchResponse,
+  UpsertBotRequest,
 } from "../types/ipc";
 
 declare global {
@@ -665,5 +676,350 @@ export const ipc = {
       });
     }
     return "preview-rollback";
+  },
+
+  // ── M3: Multi-Bot Persona Spaces ─────────────────────────────────────────
+
+  async botList(): Promise<BotProfile[]> {
+    if (isTauriRuntime()) {
+      return invoke("bot_list");
+    }
+    return [
+      {
+        botId: "general",
+        name: "通用记忆助手",
+        avatar: "🧠",
+        tagline: "共享全局个人画像与日常知识沉淀",
+        personaPrompt: "你是用户的个人通用记忆助手，熟悉用户的长期偏好、生活与项目背景。",
+        knowledgeProjectId: "global",
+        agentId: "bot_general",
+        shareGlobalMemory: true,
+        createdAt: "2026-12-04T00:00:00Z",
+      },
+      {
+        botId: "frontend",
+        name: "前端专家 Bot",
+        avatar: "⚛️",
+        tagline: "专注 React / TypeScript / CSS / 工程化与前端架构知识库",
+        personaPrompt:
+          "你是资深前端架构师，优先结合前端知识库中的设计规范、组件模式与性能最佳实践回答。",
+        knowledgeProjectId: "bot_frontend",
+        agentId: "bot_frontend",
+        shareGlobalMemory: true,
+        createdAt: "2026-12-04T00:00:00Z",
+      },
+    ];
+  },
+
+  async botUpsert(req: UpsertBotRequest): Promise<BotProfile> {
+    if (isTauriRuntime()) {
+      return invoke("bot_upsert", { req });
+    }
+    const id = req.botId?.trim() || "custom_bot";
+    return {
+      botId: id,
+      name: req.name,
+      avatar: req.avatar || "🤖",
+      tagline: req.tagline || "",
+      personaPrompt: req.personaPrompt || "",
+      knowledgeProjectId: id === "general" ? "global" : `bot_${id}`,
+      agentId: `bot_${id}`,
+      shareGlobalMemory: req.shareGlobalMemory ?? true,
+      createdAt: new Date().toISOString(),
+    };
+  },
+
+  async botDelete(botId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return invoke("bot_delete", { botId });
+    }
+    return true;
+  },
+
+  // ── M3: Bot-Isolated Knowledge Base (Dual-Mode) ──────────────────────────
+
+  async knowledgeGetTaxonomy(botProjectId: string): Promise<TaxonomyCategory[]> {
+    if (isTauriRuntime()) {
+      return invoke("knowledge_get_taxonomy", { botProjectId });
+    }
+    return [
+      { id: "FrontendDocs", description: "React / TypeScript / CSS 与工程化文档", documentCount: 2 },
+      { id: "Architecture", description: "架构设计、状态管理与性能优化", documentCount: 1 },
+      { id: "Notes", description: "Obsidian 导入笔记与速查手册", documentCount: 0 },
+    ];
+  },
+
+  async knowledgeSaveTaxonomy(
+    botProjectId: string,
+    categories: TaxonomyCategory[]
+  ): Promise<TaxonomyCategory[]> {
+    if (isTauriRuntime()) {
+      return invoke("knowledge_save_taxonomy", { botProjectId, categories });
+    }
+    return categories;
+  },
+
+  async knowledgeListDocuments(
+    botProjectId: string,
+    categoryId?: string | null
+  ): Promise<KnowledgeDocumentSummary[]> {
+    if (isTauriRuntime()) {
+      return invoke("knowledge_list_documents", {
+        botProjectId,
+        categoryId: categoryId ?? null,
+      });
+    }
+    return [
+      {
+        docId: "d_fe_01",
+        categoryId: categoryId || "FrontendDocs",
+        title: "React 19 渲染与状态分层指南",
+        summary: "拆分 Server/Client 状态，避免 Context 过度重渲染与派生状态冗余。",
+        topicCount: 3,
+        sourceName: "react19-guide.md",
+        sourcePath: "/Users/stephen/Documents/obsidian/Frontend/react19-guide.md",
+        relDir: `personal/${botProjectId}/knowledge/FrontendDocs/d_fe_01`,
+        ingestMode: "local_direct",
+        updatedAt: "2026-12-04 17:30",
+      },
+    ];
+  },
+
+  async knowledgeGetDocumentDetail(relDir: string): Promise<KnowledgeDocumentDetail> {
+    if (isTauriRuntime()) {
+      return invoke("knowledge_get_document_detail", { relDir });
+    }
+    return {
+      doc: {
+        docId: "d_fe_01",
+        categoryId: "FrontendDocs",
+        title: "React 19 渲染与状态分层指南",
+        summary: "拆分 Server/Client 状态，避免 Context 过度重渲染与派生状态冗余。",
+        topicCount: 2,
+        sourceName: "react19-guide.md",
+        sourcePath: "/Users/stephen/Documents/obsidian/Frontend/react19-guide.md",
+        relDir,
+        ingestMode: "local_direct",
+        updatedAt: "2026-12-04 17:30",
+      },
+      topics: [
+        {
+          topicId: "d_fe_01_1",
+          topicName: "状态分层原则",
+          topicPath: "状态分层原则",
+          depth: 1,
+          summary: "优先使用 URL / TanStack Query 管理服务端状态，本地 UI 状态尽量下沉。",
+          content:
+            "## 状态分层原则\n\n优先使用 URL / Query 缓存服务端数据，本地表单和浮层状态尽量留在组件内部。",
+          relPath: `${relDir}/topic_01.md`,
+          labels: ["react", "state"],
+        },
+        {
+          topicId: "d_fe_01_2",
+          topicName: "性能排查清单",
+          topicPath: "性能排查清单",
+          depth: 1,
+          summary: "利用 React Profiler 定位高频 Commit，优先结构拆组件而非盲目 useMemo。",
+          content:
+            "## 性能排查清单\n\n利用 React Profiler 定位高频 Commit，将变化频率高的子树下移。",
+          relPath: `${relDir}/topic_02.md`,
+          labels: ["performance"],
+        },
+      ],
+      originalFilePath: `${relDir}/original/react19-guide.md`,
+    };
+  },
+
+  async knowledgeImportFiles(
+    botProjectId: string,
+    categoryId: string,
+    filePaths: string[]
+  ): Promise<KnowledgeImportOutcome> {
+    if (isTauriRuntime()) {
+      return invoke("knowledge_import_files", {
+        botProjectId,
+        categoryId,
+        filePaths,
+      });
+    }
+    return {
+      imported: filePaths.length,
+      skippedUnchanged: 0,
+      blockedByPrivacy: 0,
+      failed: [],
+      mode: previewConfig.models.rerankEnabled ? "everos_native" : "local_direct",
+      commitHash: "preview-kb-import",
+    };
+  },
+
+  async knowledgeUpdateTopic(
+    relPath: string,
+    newContent: string
+  ): Promise<string | null> {
+    if (isTauriRuntime()) {
+      return invoke("knowledge_update_topic", { relPath, newContent });
+    }
+    return "preview-topic-save";
+  },
+
+  async knowledgeDeleteDocument(relDir: string): Promise<string | null> {
+    if (isTauriRuntime()) {
+      return invoke("knowledge_delete_document", { relDir });
+    }
+    return "preview-doc-del";
+  },
+
+  async knowledgeSearchInBot(
+    botProjectId: string,
+    query: string,
+    topK = 10
+  ): Promise<BotKnowledgeSearchResult> {
+    if (isTauriRuntime()) {
+      return invoke("knowledge_search_in_bot", { botProjectId, query, topK });
+    }
+    return {
+      hits: [
+        {
+          topicId: "d_fe_01_1",
+          docId: "d_fe_01",
+          docTitle: "React 19 渲染与状态分层指南",
+          categoryId: "FrontendDocs",
+          topicName: "状态分层原则",
+          snippet: "优先使用 URL / Query 缓存服务端数据，本地表单状态尽量下沉。",
+          score: 0.91,
+          degraded: !previewConfig.models.rerankEnabled,
+        },
+      ],
+      degraded: !previewConfig.models.rerankEnabled,
+    };
+  },
+
+  // ── M4: Connectors (Codex / Antigravity Sessions, Obsidian, MCP) ─────────
+
+  async connectorScanSessions(
+    sourceAgent: string,
+    customDir?: string | null,
+    targetProjectId?: string | null
+  ): Promise<ScannedSession[]> {
+    if (isTauriRuntime()) {
+      return invoke("connector_scan_sessions", {
+        sourceAgent,
+        customDir: customDir?.trim() ? customDir.trim() : null,
+        targetProjectId: targetProjectId ?? null,
+      });
+    }
+    return [
+      {
+        path: `/Users/stephen/.${sourceAgent}/sessions/2026-12-04-shoushou.jsonl`,
+        sourceAgent,
+        title: "兽兽Ever 架构设计与 DeepSeek 模型选型",
+        messageCount: 18,
+        sizeBytes: 42_100,
+        modifiedAt: "2026-12-04 16:40",
+        alreadyImported: false,
+      },
+    ];
+  },
+
+  async connectorImportSessions(
+    sourceAgent: string,
+    sessionPaths: string[],
+    targetProjectId?: string | null
+  ): Promise<SessionImportReport> {
+    if (isTauriRuntime()) {
+      return invoke("connector_import_sessions", {
+        sourceAgent,
+        sessionPaths,
+        targetProjectId: targetProjectId ?? null,
+      });
+    }
+    return {
+      imported: sessionPaths.length,
+      skippedAlreadyImported: 0,
+      blockedByPrivacy: 0,
+      failed: [],
+      commitHash: "preview-sess-import",
+    };
+  },
+
+  async connectorScanObsidian(
+    folderPath: string,
+    mode: "knowledge" | "memory",
+    targetProjectId: string
+  ): Promise<ScannedObsidianFile[]> {
+    if (isTauriRuntime()) {
+      return invoke("connector_scan_obsidian", {
+        folderPath,
+        mode,
+        targetProjectId,
+      });
+    }
+    return [
+      {
+        path: `${folderPath}/React设计模式.md`,
+        relPath: "React设计模式.md",
+        title: "React设计模式",
+        sizeBytes: 12_400,
+        modifiedAt: "2026-12-04 15:20",
+        alreadyImported: false,
+      },
+    ];
+  },
+
+  async connectorImportObsidian(
+    mode: "knowledge" | "memory",
+    targetProjectId: string,
+    categoryId: string,
+    filePaths: string[]
+  ): Promise<KnowledgeImportOutcome> {
+    if (isTauriRuntime()) {
+      return invoke("connector_import_obsidian", {
+        mode,
+        targetProjectId,
+        categoryId,
+        filePaths,
+      });
+    }
+    return {
+      imported: filePaths.length,
+      skippedUnchanged: 0,
+      blockedByPrivacy: 0,
+      failed: [],
+      mode: mode === "memory" ? "everos_memory" : "local_direct",
+      commitHash: "preview-obs-import",
+    };
+  },
+
+  async connectorDetectAgents(): Promise<AgentMcpStatus[]> {
+    if (isTauriRuntime()) {
+      return invoke("connector_detect_agents");
+    }
+    return [
+      {
+        agentId: "codex",
+        name: "Codex CLI",
+        detected: true,
+        configPath: "~/.codex/config.toml",
+        everosInstalled: false,
+        canAutoInstall: true,
+        manualSnippet: '[mcp_servers.everos]\nurl = "http://127.0.0.1:8000/mcp"',
+      },
+      {
+        agentId: "antigravity",
+        name: "Antigravity",
+        detected: true,
+        configPath: "~/.gemini/antigravity/mcp_config.json",
+        everosInstalled: false,
+        canAutoInstall: true,
+        manualSnippet: '{\n  "mcpServers": {\n    "everos": { "serverUrl": "http://127.0.0.1:8000/mcp" }\n  }\n}',
+      },
+    ];
+  },
+
+  async connectorInstallMcp(agentId: string): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke("connector_install_mcp", { agentId });
+    }
+    return `已为 ${agentId} 写入 EverOS MCP 配置（Preview）`;
   },
 };
