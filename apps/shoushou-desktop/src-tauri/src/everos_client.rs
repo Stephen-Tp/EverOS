@@ -117,15 +117,18 @@ impl EverosClient {
         Ok(())
     }
 
-    pub async fn trigger_ome(&self, port: u16, strategy: Option<&str>) -> Result<serde_json::Value, String> {
+    pub async fn trigger_ome(
+        &self,
+        port: u16,
+        strategy: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
         let url = format!("http://127.0.0.1:{port}/api/v2/ome/trigger");
-        let body = match strategy {
-            Some(s) => serde_json::json!({ "strategy": s }),
-            None => serde_json::json!({}),
-        };
+        let name = strategy.unwrap_or("reflect_episodes");
+        let body = build_ome_trigger_payload(name, true, 120.0);
         let resp = self
             .http
             .post(&url)
+            .timeout(Duration::from_secs(130))
             .json(&body)
             .send()
             .await
@@ -504,10 +507,27 @@ pub fn local_knowledge_keyword_search(
     matches
 }
 
+pub fn build_ome_trigger_payload(name: &str, force: bool, timeout: f64) -> serde_json::Value {
+    serde_json::json!({
+        "name": name,
+        "force": force,
+        "timeout": timeout,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn ome_trigger_payload_matches_everos_trigger_request_schema() {
+        let payload = build_ome_trigger_payload("reflect_episodes", true, 120.0);
+        assert_eq!(payload["name"], "reflect_episodes");
+        assert_eq!(payload["force"], true);
+        assert_eq!(payload["timeout"], 120.0);
+        assert!(payload.get("strategy").is_none());
+    }
 
     #[test]
     fn degraded_local_knowledge_search_finds_matching_topics_and_skips_original() {
