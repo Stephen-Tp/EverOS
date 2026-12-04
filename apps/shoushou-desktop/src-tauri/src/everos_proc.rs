@@ -318,11 +318,27 @@ impl EverosProcessManager {
         for _ in 0..30 {
             if let Some(c) = self.child.as_mut() {
                 if let Ok(Some(exit)) = c.try_wait() {
+                    // Brief pause so async stderr/stdout readers drain final traceback lines
+                    tokio::time::sleep(Duration::from_millis(150)).await;
                     self.child = None;
                     self.pid = None;
                     self.state = EngineStateKind::Error;
                     remove_runtime_lock(&canonical_root);
-                    let msg = format!("EverOS 启动后立即退出（{exit}），请查看引擎日志。");
+                    let tail: Vec<String> = self
+                        .get_logs()
+                        .into_iter()
+                        .rev()
+                        .take(6)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect();
+                    let detail = if tail.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n\n最近日志：\n{}", tail.join("\n"))
+                    };
+                    let msg = format!("EverOS 启动后立即退出（{exit}）。{detail}");
                     self.last_error = Some(msg.clone());
                     return Err(msg);
                 }

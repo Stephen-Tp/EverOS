@@ -279,6 +279,15 @@ pub fn build_everos_env(cfg: &DesktopConfig, resolved_root: &Path, port: u16) ->
     env.insert("EVEROS_API__HOST".to_string(), "127.0.0.1".to_string());
     env.insert("EVEROS_API__PORT".to_string(), port.to_string());
 
+    // Persist tiktoken o200k_base encoding cache inside EVEROS_ROOT/.shoushou/
+    // so macOS /tmp cleanup on reboot does not trigger repeated network downloads.
+    let tiktoken_dir = resolved_root.join(".shoushou").join("tiktoken_cache");
+    let _ = fs::create_dir_all(&tiktoken_dir);
+    env.insert(
+        "TIKTOKEN_CACHE_DIR".to_string(),
+        tiktoken_dir.to_string_lossy().to_string(),
+    );
+
     if cfg.models.llm_uses_local_endpoint {
         env.insert("EVEROS_LLM__API_KEY".to_string(), "local".to_string());
     } else if let Some(secret) = get_llm_api_key() {
