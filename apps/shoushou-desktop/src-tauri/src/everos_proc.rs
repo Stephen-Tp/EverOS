@@ -11,7 +11,7 @@
 //! - Graceful shutdown always calls `POST /api/v2/cascade/quiesce` before
 //!   terminating the managed child process and removing `runtime.json`.
 
-use crate::config_mgr::{build_everos_env, DesktopConfig};
+use crate::config_mgr::{build_everos_env, ensure_ome_toml_exists, DesktopConfig};
 use crate::everos_client::{EverosClient, EverosHealthResponse, HealthCapabilities};
 use crate::storage_guard::ensure_data_root_initialized;
 use chrono::Utc;
@@ -199,6 +199,7 @@ impl EverosProcessManager {
         }
 
         let canonical_root = ensure_data_root_initialized(&cfg.everos_root)?;
+        ensure_ome_toml_exists(&canonical_root)?;
         self.resolved_root = Some(canonical_root.clone());
         self.last_error = None;
         self.port_reassigned = false;

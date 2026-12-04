@@ -355,7 +355,28 @@ timeout_seconds = {timeout}
     out
 }
 
-/// Persist both desktop settings and `<EVEROS_ROOT>/everos.toml`.
+const DEFAULT_OME_TOML: &str = r#"# EverOS OME (Offline Memory Engine) — strategy configuration.
+# Seeded automatically by 兽兽Ever Desktop. Safe to edit; hot-reloaded within ~2s.
+#
+# [strategies.extract_user_profile]
+# enabled = true
+#
+# [strategies.reflect_episodes]
+# enabled = false
+# cron = "0 2 * * 1"
+"#;
+
+/// Seed `<EVEROS_ROOT>/ome.toml` if absent (never overwrites user edits).
+pub fn ensure_ome_toml_exists(root: &Path) -> Result<(), String> {
+    let ome_path = root.join("ome.toml");
+    if !ome_path.exists() {
+        fs::write(&ome_path, DEFAULT_OME_TOML)
+            .map_err(|e| format!("写入默认 ome.toml 失败: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Persist both desktop settings and `<EVEROS_ROOT>/everos.toml` (+ default `ome.toml`).
 pub fn apply_and_write_configs(
     cfg: &DesktopConfig,
     new_llm_api_key: Option<&str>,
@@ -374,6 +395,7 @@ pub fn apply_and_write_configs(
 
     fs::write(root.join("everos.toml"), toml_text)
         .map_err(|e| format!("写入 everos.toml 失败: {e}"))?;
+    ensure_ome_toml_exists(&root)?;
 
     save_desktop_config(cfg)?;
     Ok(root)
@@ -727,5 +749,20 @@ mod tests {
             personal.disk_segments(),
             ("personal".to_string(), "global".to_string())
         );
+    }
+
+    #[test]
+    fn seeds_ome_toml_without_overwriting_existing() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        ensure_ome_toml_exists(tmp.path()).unwrap();
+        let ome_path = tmp.path().join("ome.toml");
+        assert!(ome_path.is_file());
+        let parsed: toml::Value = toml::from_str(&fs::read_to_string(&ome_path).unwrap()).unwrap();
+        assert!(parsed.is_table());
+
+        // Custom content must not be clobbered on subsequent runs
+        fs::write(&ome_path, "[strategies.reflect_episodes]\nenabled = true\n").unwrap();
+        ensure_ome_toml_exists(tmp.path()).unwrap();
+        assert!(fs::read_to_string(&ome_path).unwrap().contains("enabled = true"));
     }
 }
