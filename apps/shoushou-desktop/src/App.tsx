@@ -10,9 +10,10 @@ import {
 import { CommandPalette } from "./components/CommandPalette";
 import { ipc, isTauriRuntime } from "./lib/ipc";
 import { DashboardPage } from "./pages/DashboardPage";
+import { KnowledgeBasePage } from "./pages/KnowledgeBasePage";
 import { MemoryHubPage } from "./pages/MemoryHubPage";
 import { OnboardingWizard } from "./pages/OnboardingWizard";
-import { RoadmapPlaceholderPage } from "./pages/RoadmapPlaceholderPage";
+import { ConnectorsPage, type ConnectorTab } from "./pages/ConnectorsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import type {
   DesktopConfig,
@@ -32,12 +33,12 @@ const PAGE_META: Record<PageKey, { title: string; subtitle: string }> = {
     subtitle: "四分类记忆树、溯源链、受控锁保护与 Git Diff 回滚",
   },
   knowledge: {
-    title: "知识库",
-    subtitle: "L0 Taxonomy 分类、L1 文档与 L2 Topic 树混合检索",
+    title: "多 Bot 知识库",
+    subtitle: "按 Bot 性格隔离的 L0/L1/L2 知识空间（支持无 Rerank 本地直写降级）",
   },
   connectors: {
     title: "连接器中心",
-    subtitle: "Codex / Antigravity MCP 一键接入、历史会话导入与 Obsidian 增量同步",
+    subtitle: "Codex / Antigravity 历史会话导入、Obsidian 批量导入与 Agent MCP 一键接入",
   },
   settings: {
     title: "设置与模型中心",
@@ -54,6 +55,8 @@ export function App() {
   const [page, setPage] = useState<PageKey>("dashboard");
   const [searchOpen, setSearchOpen] = useState(false);
   const [forceWizard, setForceWizard] = useState(false);
+  const [connectorTab, setConnectorTab] = useState<ConnectorTab>("sessions");
+  const [connectorBotId, setConnectorBotId] = useState<string | null>(null);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -191,9 +194,8 @@ export function App() {
             onClick={() => setPage("knowledge")}
           >
             <span className="nav-item-left">
-              <BookOpen size={15} /> 知识库
+              <BookOpen size={15} /> 多 Bot 知识库
             </span>
-            <span className="nav-tag">M3</span>
           </button>
 
           <button
@@ -202,9 +204,8 @@ export function App() {
             onClick={() => setPage("connectors")}
           >
             <span className="nav-item-left">
-              <Plug size={15} /> 连接器
+              <Plug size={15} /> 连接器与导入
             </span>
-            <span className="nav-tag">M4</span>
           </button>
         </nav>
 
@@ -253,9 +254,20 @@ export function App() {
           </div>
         </header>
 
-        {page === "memory" ? (
+        {page === "memory" || page === "knowledge" ? (
           <div style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-            <MemoryHubPage engineStatus={engineStatus} />
+            {page === "memory" ? (
+              <MemoryHubPage engineStatus={engineStatus} />
+            ) : (
+              <KnowledgeBasePage
+                engineStatus={engineStatus}
+                onJumpToObsidianImport={(botId) => {
+                  setConnectorTab("obsidian");
+                  setConnectorBotId(botId);
+                  setPage("connectors");
+                }}
+              />
+            )}
           </div>
         ) : (
           <div className="page-scroll">
@@ -282,35 +294,11 @@ export function App() {
               />
             )}
 
-            {page === "knowledge" && (
-              <RoadmapPlaceholderPage
-                milestone="M3"
-                title="知识库管理工作台"
-                subtitle="基于 EverOS Knowledge v2 的 L0/L1/L2 结构化知识管理与多模态解析"
-                specFile="docs/shoushou-ever/04_知识库管理设计.md"
-                engineStatus={engineStatus}
-                features={[
-                  ".taxonomy.md 分类体系可视化编辑与热更新（个人中文分类预设）",
-                  "多模态文档拖拽上传、任务队列进度条与 LibreOffice 系统依赖自动检测",
-                  "严格对齐 TopicOverviewDTO / TopicDetailResponse 的大纲树阅览与在线修订",
-                  "无本地 Rerank 时自动展示能力提示并无缝降级为本地 Markdown 关键词检索",
-                ]}
-              />
-            )}
-
             {page === "connectors" && (
-              <RoadmapPlaceholderPage
-                milestone="M4"
-                title="连接器中心"
-                subtitle="一键打通 Codex、Antigravity、Claude Code、Cursor 与 Obsidian Vault"
-                specFile="docs/shoushou-ever/05_连接器中心设计.md"
+              <ConnectorsPage
                 engineStatus={engineStatus}
-                features={[
-                  "自动探测本机 Codex / Antigravity / Claude Code / Cursor，写入前自动备份并一键配置 MCP",
-                  "历史会话扫描 + 隐私勾选预览 + 限速批量抽取入库",
-                  "Obsidian Vault 多目录规则（对话记忆模式 / 知识库模式 / 忽略规则）+ 入口前置脱敏 + 30 秒防抖增量同步",
-                  "作用域一致且默认只读的 Obsidian 反向映射（防循环 canonicalize 保护）",
-                ]}
+                initialTab={connectorTab}
+                initialBotId={connectorBotId}
               />
             )}
           </div>

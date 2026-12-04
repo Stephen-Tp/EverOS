@@ -1,10 +1,26 @@
+mod bots;
 mod config_mgr;
+mod connectors;
 mod everos_client;
 mod everos_proc;
 mod governance;
+mod knowledge_hub;
 mod memory_hub;
 mod storage_guard;
 mod tray;
+
+use bots::{delete_bot, list_bots, upsert_bot, BotProfile, UpsertBotRequest};
+use connectors::{
+    detect_agents_mcp, import_local_sessions, import_obsidian_files, install_agent_mcp,
+    scan_local_sessions, scan_obsidian_folder, AgentMcpStatus, ScannedObsidianFile,
+    ScannedSession, SessionImportReport,
+};
+use knowledge_hub::{
+    delete_knowledge_document, get_knowledge_document_detail, import_files_to_bot_knowledge,
+    list_knowledge_documents, load_taxonomy, save_taxonomy, search_bot_knowledge,
+    update_knowledge_topic, KnowledgeDocumentDetail, KnowledgeDocumentSummary,
+    KnowledgeImportOutcome, TaxonomyCategory,
+};
 
 use config_mgr::{
     apply_and_write_configs, delete_llm_api_key, discover_ollama_models, has_llm_api_key,
@@ -525,6 +541,256 @@ async fn governance_rollback_commit(
     rollback_to_commit(&root, &commit_hash, rel_file.as_deref())
 }
 
+// ── M3/M4: Multi-Bot Persona Spaces ──────────────────────────────────────────
+
+#[tauri::command]
+async fn bot_list(state: State<'_, AppState>) -> Result<Vec<BotProfile>, String> {
+    let (_, root) = state.resolve_active_root().await;
+    list_bots(&root)
+}
+
+#[tauri::command]
+async fn bot_upsert(
+    state: State<'_, AppState>,
+    req: UpsertBotRequest,
+) -> Result<BotProfile, String> {
+    let (_, root) = state.resolve_active_root().await;
+    upsert_bot(&root, &req)
+}
+
+#[tauri::command]
+async fn bot_delete(state: State<'_, AppState>, bot_id: String) -> Result<bool, String> {
+    let (_, root) = state.resolve_active_root().await;
+    delete_bot(&root, &bot_id)
+}
+
+// ── M3: Bot-Isolated Knowledge Base (Dual-Mode) ──────────────────────────────
+
+#[tauri::command]
+async fn knowledge_get_taxonomy(
+    state: State<'_, AppState>,
+    bot_project_id: String,
+) -> Result<Vec<TaxonomyCategory>, String> {
+    let (cfg, root) = state.resolve_active_root().await;
+    load_taxonomy(&root, &cfg.memory_scope.app_id, &bot_project_id)
+}
+
+#[tauri::command]
+async fn knowledge_save_taxonomy(
+    state: State<'_, AppState>,
+    bot_project_id: String,
+    categories: Vec<TaxonomyCategory>,
+) -> Result<Vec<TaxonomyCategory>, String> {
+    let (cfg, root) = state.resolve_active_root().await;
+    save_taxonomy(&root, &cfg.memory_scope.app_id, &bot_project_id, &categories)
+}
+
+#[tauri::command]
+async fn knowledge_list_documents(
+    state: State<'_, AppState>,
+    bot_project_id: String,
+    category_id: Option<String>,
+) -> Result<Vec<KnowledgeDocumentSummary>, String> {
+    let (cfg, root) = state.resolve_active_root().await;
+    list_knowledge_documents(
+        &root,
+        &cfg.memory_scope.app_id,
+        &bot_project_id,
+        category_id.as_deref(),
+    )
+}
+
+#[tauri::command]
+async fn knowledge_get_document_detail(
+    state: State<'_, AppState>,
+    rel_dir: String,
+) -> Result<KnowledgeDocumentDetail, String> {
+    let (_, root) = state.resolve_active_root().await;
+    get_knowledge_document_detail(&root, &rel_dir)
+}
+
+#[tauri::command]
+async fn knowledge_import_files(
+    state: State<'_, AppState>,
+    bot_project_id: String,
+    category_id: String,
+    file_paths: Vec<String>,
+) -> Result<KnowledgeImportOutcome, String> {
+    let (cfg, root) = state.resolve_active_root().await;
+    let (port, caps) = {
+        let proc = state.proc.lock().await;
+        (proc.port, proc.capabilities.clone())
+    };
+    import_files_to_bot_knowledge(
+        &root,
+        &cfg.memory_scope.app_id,
+        &bot_project_id,
+        &category_id,
+        &file_paths,
+        port,
+        &caps,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn knowledge_update_topic(
+    state: State<'_, AppState>,
+    rel_path: String,
+    new_content: String,
+) -> Result<Option<String>, String> {
+    let (_, root) = state.resolve_active_root().await;
+    update_knowledge_topic(&root, &rel_path, &new_content)
+}
+
+#[tauri::command]
+async fn knowledge_delete_document(
+    state: State<'_, AppState>,
+    rel_dir: String,
+) -> Result<Option<String>, String> {
+    let (_, root) = state.resolve_active_root().await;
+    delete_knowledge_document(&root, &rel_dir)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotKnowledgeSearchResult {
+    pub hits: Vec<everos_client::UnifiedKnowledgeHit>,
+    pub degraded: bool,
+}
+
+#[tauri::command]
+async fn knowledge_search_in_bot(
+    state: State<'_, AppState>,
+    bot_project_id: String,
+    query: String,
+    top_k: Option<usize>,
+) -> Result<BotKnowledgeSearchResult, String> {
+    let (cfg, root) = state.resolve_active_root().await;
+    let (port, caps) = {
+        let proc = state.proc.lock().await;
+        (proc.port, proc.capabilities.clone())
+    };
+    let (hits, degraded) = search_bot_knowledge(
+        &root,
+        &cfg.memory_scope.app_id,
+        &bot_project_id,
+        &query,
+        top_k.unwrap_or(10),
+        port,
+        &caps,
+    )
+    .await;
+    Ok(BotKnowledgeSearchResult { hits, degraded })
+}
+
+// ── M4: Connectors (Codex / Antigravity Sessions, Obsidian, MCP) ─────────────
+
+#[tauri::command]
+async fn connector_scan_sessions(
+    state: State<'_, AppState>,
+    source_agent: String,
+    custom_dir: Option<String>,
+    target_project_id: Option<String>,
+) -> Result<Vec<ScannedSession>, String> {
+    let (cfg, root) = state.resolve_active_root().await;
+    let proj = target_project_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&cfg.memory_scope.project_id);
+    let scope_key = format!("{}/{proj}/memory", cfg.memory_scope.app_id);
+    scan_local_sessions(&root, &source_agent, custom_dir.as_deref(), &scope_key)
+}
+
+#[tauri::command]
+async fn connector_import_sessions(
+    state: State<'_, AppState>,
+    source_agent: String,
+    session_paths: Vec<String>,
+    target_project_id: Option<String>,
+) -> Result<SessionImportReport, String> {
+    let (cfg, root) = state.resolve_active_root().await;
+    let port = state
+        .proc
+        .lock()
+        .await
+        .port
+        .ok_or_else(|| "EverOS 引擎未运行，请先在概览页启动引擎".to_string())?;
+    let mut scope = cfg.memory_scope.clone();
+    if let Some(proj) = target_project_id.filter(|s| !s.trim().is_empty()) {
+        scope.project_id = proj;
+    }
+    import_local_sessions(&root, port, &scope, &state.client, &source_agent, &session_paths).await
+}
+
+#[tauri::command]
+async fn connector_scan_obsidian(
+    state: State<'_, AppState>,
+    folder_path: String,
+    mode: String,
+    target_project_id: String,
+) -> Result<Vec<ScannedObsidianFile>, String> {
+    let (cfg, root) = state.resolve_active_root().await;
+    let target_kind = if mode == "memory" { "memory" } else { "knowledge" };
+    let scope_key = format!("{}/{target_project_id}/{target_kind}", cfg.memory_scope.app_id);
+    scan_obsidian_folder(&root, &folder_path, target_kind, &scope_key)
+}
+
+#[tauri::command]
+async fn connector_import_obsidian(
+    state: State<'_, AppState>,
+    mode: String,
+    target_project_id: String,
+    category_id: String,
+    file_paths: Vec<String>,
+) -> Result<KnowledgeImportOutcome, String> {
+    let (cfg, root) = state.resolve_active_root().await;
+    let (port, caps) = {
+        let proc = state.proc.lock().await;
+        (proc.port, proc.capabilities.clone())
+    };
+    import_obsidian_files(
+        &root,
+        &cfg.memory_scope.app_id,
+        &target_project_id,
+        &cfg.memory_scope.user_id,
+        &mode,
+        &category_id,
+        &file_paths,
+        port,
+        &caps,
+        &state.client,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn connector_detect_agents(state: State<'_, AppState>) -> Result<Vec<AgentMcpStatus>, String> {
+    let cfg = state.config.lock().await.clone();
+    let port = state
+        .proc
+        .lock()
+        .await
+        .port
+        .unwrap_or(cfg.preferred_port);
+    Ok(detect_agents_mcp(port, &cfg.memory_scope))
+}
+
+#[tauri::command]
+async fn connector_install_mcp(
+    state: State<'_, AppState>,
+    agent_id: String,
+) -> Result<String, String> {
+    let (cfg, root) = state.resolve_active_root().await;
+    let port = state
+        .proc
+        .lock()
+        .await
+        .port
+        .unwrap_or(cfg.preferred_port);
+    install_agent_mcp(&root, &agent_id, port, &cfg.memory_scope)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -571,6 +837,23 @@ pub fn run() {
             governance_list_commits,
             governance_get_commit_diff,
             governance_rollback_commit,
+            bot_list,
+            bot_upsert,
+            bot_delete,
+            knowledge_get_taxonomy,
+            knowledge_save_taxonomy,
+            knowledge_list_documents,
+            knowledge_get_document_detail,
+            knowledge_import_files,
+            knowledge_update_topic,
+            knowledge_delete_document,
+            knowledge_search_in_bot,
+            connector_scan_sessions,
+            connector_import_sessions,
+            connector_scan_obsidian,
+            connector_import_obsidian,
+            connector_detect_agents,
+            connector_install_mcp,
         ])
         .build(tauri::generate_context!())
         .expect("error while building 兽兽Ever desktop application");
