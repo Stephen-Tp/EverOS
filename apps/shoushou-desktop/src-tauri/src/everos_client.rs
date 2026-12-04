@@ -143,6 +143,65 @@ impl EverosClient {
             .map_err(|e| format!("解析 OME 响应失败: {e}"))
     }
 
+    pub async fn add_and_flush_memory(
+        &self,
+        port: u16,
+        scope: &MemoryScopeConfig,
+        session_id: &str,
+        content: &str,
+    ) -> Result<(), String> {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let add_url = format!("http://127.0.0.1:{port}/api/v2/memory/add");
+        let add_payload = serde_json::json!({
+            "session_id": session_id,
+            "app_id": scope.app_id,
+            "project_id": scope.project_id,
+            "messages": [
+                {
+                    "sender_id": scope.user_id,
+                    "role": "user",
+                    "timestamp": now_ms,
+                    "content": content
+                }
+            ]
+        });
+
+        let resp = self
+            .http
+            .post(&add_url)
+            .timeout(Duration::from_secs(60))
+            .json(&add_payload)
+            .send()
+            .await
+            .map_err(|e| format!("写入记忆失败: {e}"))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let txt = resp.text().await.unwrap_or_default();
+            return Err(format!("POST /memory/add 返回 HTTP {status}: {txt}"));
+        }
+
+        let flush_url = format!("http://127.0.0.1:{port}/api/v2/memory/flush");
+        let flush_payload = serde_json::json!({
+            "session_id": session_id,
+            "app_id": scope.app_id,
+            "project_id": scope.project_id,
+        });
+        let f_resp = self
+            .http
+            .post(&flush_url)
+            .timeout(Duration::from_secs(90))
+            .json(&flush_payload)
+            .send()
+            .await
+            .map_err(|e| format!("Flush 记忆抽取失败: {e}"))?;
+        if !f_resp.status().is_success() {
+            let status = f_resp.status();
+            let txt = f_resp.text().await.unwrap_or_default();
+            return Err(format!("POST /memory/flush 返回 HTTP {status}: {txt}"));
+        }
+        Ok(())
+    }
+
     pub async fn overview_counts(&self, port: Option<u16>, root: &Path, scope: &MemoryScopeConfig) -> OverviewCounts {
         let local_markdown_files = count_markdown_files(root);
         let mut knowledge_categories = 0;
