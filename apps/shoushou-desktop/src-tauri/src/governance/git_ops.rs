@@ -70,7 +70,23 @@ pub fn commit_snapshot(root: &Path, message: &str) -> Result<Option<String>, Str
         return Ok(None);
     }
 
-    run_git(root, &["commit", "-m", message])?;
+    run_git(
+        root,
+        &[
+            "-c",
+            "user.name=兽兽Ever",
+            "-c",
+            "user.email=local@shoushou.ever",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "--no-verify",
+            "-m",
+            message,
+        ],
+    )?;
     let hash = run_git(root, &["rev-parse", "HEAD"])?.trim().to_string();
     Ok(Some(hash))
 }

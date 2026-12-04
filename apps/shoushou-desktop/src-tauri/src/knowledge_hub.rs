@@ -742,6 +742,7 @@ async fn upload_via_everos_knowledge_api(
     port: u16,
     app_id: &str,
     bot_project_id: &str,
+    category_id: &str,
     source_file: &Path,
 ) -> Result<String, String> {
     let bytes = fs::read(source_file)
@@ -750,17 +751,26 @@ async fn upload_via_everos_knowledge_api(
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "document.md".to_string());
-    let title = source_file
+    let raw_title = source_file
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "Document".to_string());
+    // EverOS _FormTitle requires pattern `\w` (at least one word character)
+    let title = if raw_title.chars().any(|c| c.is_alphanumeric() || c == '_') {
+        raw_title
+    } else {
+        format!("Doc_{}", sanitize_fs_name(&raw_title))
+    };
 
     let part = reqwest::multipart::Part::bytes(bytes).file_name(fname);
-    let form = reqwest::multipart::Form::new()
+    let mut form = reqwest::multipart::Form::new()
         .part("file", part)
         .text("title", title)
         .text("app_id", app_id.to_string())
         .text("project_id", bot_project_id.to_string());
+    if !category_id.trim().is_empty() {
+        form = form.text("category_id", category_id.trim().to_string());
+    }
 
     let url = format!("http://127.0.0.1:{port}/api/v2/knowledge/documents");
     let client = reqwest::Client::builder()
@@ -786,6 +796,15 @@ async fn upload_via_everos_knowledge_api(
         .to_string())
 }
 
+fn clean_input_path(raw: &str) -> PathBuf {
+    let trimmed = raw
+        .trim()
+        .trim_matches('\'')
+        .trim_matches('"')
+        .replace("\\ ", " ");
+    crate::storage_guard::expand_tilde(&trimmed)
+}
+
 /// Dual-mode batch import of selected file paths into a Bot's Knowledge Space.
 pub async fn import_files_to_bot_knowledge(
     root: &Path,
@@ -797,10 +816,10 @@ pub async fn import_files_to_bot_knowledge(
     caps: &HealthCapabilities,
 ) -> Result<KnowledgeImportOutcome, String> {
     let use_native_api = port.is_some() && caps.embed && caps.rerank;
-    let mode = if use_native_api {
-        "everos_native_api".to_string()
+    let mut mode = if use_native_api {
+        "everos_native".to_string()
     } else {
-        "local_direct_markdown".to_string()
+        "local_direct".to_string()
     };
 
     let mut imported = 0usize;
@@ -809,7 +828,7 @@ pub async fn import_files_to_bot_knowledge(
     let mut failed = Vec::new();
 
     for raw_path in file_paths {
-        let p = PathBuf::from(raw_path);
+        let p = clean_input_path(raw_path);
         if !p.is_file() {
             failed.push(format!("{raw_path}: 文件不存在"));
             continue;
@@ -819,14 +838,49 @@ pub async fn import_files_to_bot_knowledge(
             .and_then(|e| e.to_str())
             .unwrap_or("")
             .to_lowercase();
+        let is_text_md = matches!(ext.as_str(), "md" | "markdown" | "txt");
 
         if use_native_api {
-            match upload_via_everos_knowledge_api(port.unwrap(), app_id, bot_project_id, &p).await {
+            match upload_via_everos_knowledge_api(
+                port.unwrap(),
+                app_id,
+                bot_project_id,
+                category_id,
+                &p,
+            )
+            .await
+            {
                 Ok(_) => imported += 1,
-                Err(e) => failed.push(format!("{}: {e}", p.display())),
+                Err(api_err) => {
+                    // If EverOS native Knowledge upload fails (for example, rerank
+                    // configured in everos.toml but local vLLM rerank server on :11435
+                    // is not running), seamlessly fall back to local Markdown direct ingest!
+                    if is_text_md {
+                        mode = "local_direct_fallback".to_string();
+                        match ingest_local_markdown_to_knowledge(
+                            root,
+                            app_id,
+                            bot_project_id,
+                            category_id,
+                            &p,
+                        ) {
+                            Ok(Some(_)) => imported += 1,
+                            Ok(None) => skipped_unchanged += 1,
+                            Err(e) if e.starts_with("PRIVACY_BLOCKED:") => {
+                                blocked_by_privacy += 1
+                            }
+                            Err(e) => failed.push(format!(
+                                "{}: 原生上传失败({api_err})，本地降级亦失败({e})",
+                                p.display()
+                            )),
+                        }
+                    } else {
+                        failed.push(format!("{}: {api_err}", p.display()));
+                    }
+                }
             }
         } else {
-            if !matches!(ext.as_str(), "md" | "markdown" | "txt") {
+            if !is_text_md {
                 failed.push(format!(
                     "{}: 无本地 Rerank 时仅支持直接导入 .md / .txt 文件（PDF/Office 需启用 Rerank 与多模态解析）",
                     p.file_name().unwrap_or_default().to_string_lossy()
@@ -846,7 +900,9 @@ pub async fn import_files_to_bot_knowledge(
         commit_snapshot(
             root,
             &format!("feat(knowledge): import {imported} docs into {bot_project_id}/{category_id}"),
-        )?
+        )
+        .ok()
+        .flatten()
     } else {
         None
     };

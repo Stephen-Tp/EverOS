@@ -77,9 +77,33 @@ fn format_mtime(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+fn clean_user_path(raw: &str) -> PathBuf {
+    let cleaned = raw
+        .trim()
+        .trim_matches('\'')
+        .trim_matches('"')
+        .replace("\\ ", " ");
+    expand_tilde(&cleaned)
+}
+
 /// Extract readable `(role, text)` turns from a Codex or Antigravity JSONL session file.
 pub fn parse_session_jsonl(raw: &str) -> Vec<(String, String)> {
-    let mut turns = Vec::new();
+    let mut turns: Vec<(String, String)> = Vec::new();
+    let mut push_turn = |role: String, text: String| {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        // Codex often writes both `response_item` and `event_msg` (`user_message`)
+        // for the exact same user message; skip consecutive duplicates.
+        if let Some((prev_r, prev_t)) = turns.last() {
+            if prev_r == &role && prev_t == &trimmed {
+                return;
+            }
+        }
+        turns.push((role, trimmed));
+    };
+
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -110,9 +134,7 @@ pub fn parse_session_jsonl(raw: &str) -> Vec<(String, String)> {
                 continue;
             }
             let text = extract_content_text(m.get("content"));
-            if !text.trim().is_empty() {
-                turns.push((role, text));
-            }
+            push_turn(role, text);
             continue;
         }
 
@@ -121,9 +143,7 @@ pub fn parse_session_jsonl(raw: &str) -> Vec<(String, String)> {
             let ptype = payload.get("type").and_then(|v| v.as_str()).unwrap_or("");
             if ptype == "user_message" {
                 if let Some(msg) = payload.get("message").and_then(|v| v.as_str()) {
-                    if !msg.trim().is_empty() {
-                        turns.push(("user".to_string(), msg.to_string()));
-                    }
+                    push_turn("user".to_string(), msg.to_string());
                 }
             }
         }
@@ -162,7 +182,7 @@ pub fn scan_local_sessions(
     target_scope_key: &str,
 ) -> Result<Vec<ScannedSession>, String> {
     let search_dir = match custom_dir.map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        Some(c) => expand_tilde(c),
+        Some(c) => clean_user_path(c),
         None => match source_agent {
             "antigravity" => expand_tilde("~/.gemini/jetski/brain"),
             _ => expand_tilde("~/.codex/sessions"),
@@ -268,29 +288,38 @@ pub async fn import_local_sessions(
 
         let turns = parse_session_jsonl(&String::from_utf8_lossy(&raw_bytes));
         if turns.is_empty() {
+            failed.push(format!(
+                "{}: 未解析到有效的 user/assistant 对话轮次",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
             continue;
         }
 
-        // Compose compact conversation transcript (bounded to keep LLM extraction fast & economical)
-        let transcript: String = turns
-            .iter()
-            .take(40)
-            .map(|(role, text)| {
-                let clipped: String = text.chars().take(1200).collect();
-                format!("[{role}]: {clipped}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n");
-
-        let filtered = apply_ingress_rules(&transcript, &rules);
-        if filtered.blocked {
+        // Apply privacy rules across bounded structured turns (max 24 turns, 900 chars/turn)
+        let mut sanitized_turns: Vec<(String, String)> = Vec::new();
+        let mut was_blocked = false;
+        for (role, text) in turns.iter().take(24) {
+            let clipped: String = text.chars().take(900).collect();
+            let filtered = apply_ingress_rules(&clipped, &rules);
+            if filtered.blocked {
+                was_blocked = true;
+                break;
+            }
+            if !filtered.sanitized_text.trim().is_empty() {
+                sanitized_turns.push((role.clone(), filtered.sanitized_text));
+            }
+        }
+        if was_blocked {
             blocked_by_privacy += 1;
             continue;
         }
+        if sanitized_turns.is_empty() {
+            continue;
+        }
 
-        let session_id = format!("{source_agent}:{}", &hash[..12]);
+        let session_id = format!("{source_agent}_{}", &hash[..12]);
         match client
-            .add_and_flush_memory(port, scope, &session_id, &filtered.sanitized_text)
+            .add_and_flush_turns(port, scope, &session_id, &sanitized_turns, true)
             .await
         {
             Ok(()) => {
@@ -304,7 +333,10 @@ pub async fn import_local_sessions(
                 );
                 imported += 1;
             }
-            Err(e) => failed.push(format!("{}: {e}", path.file_name().unwrap_or_default().to_string_lossy())),
+            Err(e) => failed.push(format!(
+                "{}: {e}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            )),
         }
     }
 
@@ -312,7 +344,9 @@ pub async fn import_local_sessions(
         commit_snapshot(
             root,
             &format!("feat(connector): import {imported} {source_agent} sessions"),
-        )?
+        )
+        .ok()
+        .flatten()
     } else {
         None
     };
@@ -334,7 +368,7 @@ pub fn scan_obsidian_folder(
     target_kind: &str,
     target_scope_key: &str,
 ) -> Result<Vec<ScannedObsidianFile>, String> {
-    let dir = expand_tilde(folder_path);
+    let dir = clean_user_path(folder_path);
     if !dir.is_dir() {
         return Err(format!("目录不存在：{}", dir.display()));
     }
@@ -469,9 +503,10 @@ pub async fn import_obsidian_files(
             continue;
         }
 
-        let sid = format!("obsidian:{}", &hash[..12]);
+        let sid = format!("obsidian_{}", &hash[..12]);
+        let turns = vec![("user".to_string(), filtered.sanitized_text)];
         match client
-            .add_and_flush_memory(p, &scope, &sid, &filtered.sanitized_text)
+            .add_and_flush_turns(p, &scope, &sid, &turns, true)
             .await
         {
             Ok(()) => {
@@ -485,7 +520,10 @@ pub async fn import_obsidian_files(
                 );
                 imported += 1;
             }
-            Err(e) => failed.push(format!("{}: {e}", path.file_name().unwrap_or_default().to_string_lossy())),
+            Err(e) => failed.push(format!(
+                "{}: {e}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            )),
         }
     }
 
@@ -493,7 +531,9 @@ pub async fn import_obsidian_files(
         commit_snapshot(
             everos_root,
             &format!("feat(connector): import {imported} Obsidian notes to memory"),
-        )?
+        )
+        .ok()
+        .flatten()
     } else {
         None
     };

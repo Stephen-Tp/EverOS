@@ -69,12 +69,16 @@ export function ConnectorsPage({
   const [toast, setToast] = useState<{ kind: "ok" | "warn" | "error"; text: string } | null>(
     null
   );
+  const [sessionErrors, setSessionErrors] = useState<string[]>([]);
+  const [obsidianErrors, setObsidianErrors] = useState<string[]>([]);
 
   const showToast = useCallback((kind: "ok" | "warn" | "error", text: string) => {
     setToast({ kind, text });
-    window.setTimeout(() => {
-      setToast((prev) => (prev?.text === text ? null : prev));
-    }, 6000);
+    if (kind === "ok") {
+      window.setTimeout(() => {
+        setToast((prev) => (prev?.text === text ? null : prev));
+      }, 6000);
+    }
   }, []);
 
   const isEngineOnline =
@@ -141,6 +145,7 @@ export function ConnectorsPage({
 
   const handleScanSessions = async () => {
     setBusy("scan_sessions");
+    setSessionErrors([]);
     try {
       const list = await ipc.connectorScanSessions(
         sessionAgent,
@@ -164,7 +169,9 @@ export function ConnectorsPage({
         );
       }
     } catch (e) {
-      showToast("error", `扫描会话失败: ${String(e)}`);
+      const msg = `扫描会话失败: ${String(e)}`;
+      setSessionErrors([msg]);
+      showToast("error", msg);
     } finally {
       setBusy(null);
     }
@@ -177,21 +184,33 @@ export function ConnectorsPage({
       return;
     }
     setBusy("import_sessions");
+    setSessionErrors([]);
     try {
       const report = await ipc.connectorImportSessions(
         sessionAgent,
         paths,
         sessionTargetProject
       );
+      setSessionErrors(report.failed);
       showToast(
         report.failed.length > 0 ? "warn" : "ok",
-        `会话导入完成：成功 ${report.imported}，已跳过重复 ${report.skippedAlreadyImported}，隐私拦截 ${report.blockedByPrivacy}${
-          report.failed.length > 0 ? `，失败 ${report.failed.length}` : ""
-        }。可前往「记忆库」触发一次 OME 反思抽取画像。`
+        `会话导入完成：已入队/成功 ${report.imported}，已跳过重复 ${report.skippedAlreadyImported}，隐私拦截 ${report.blockedByPrivacy}${
+          report.failed.length > 0 ? `，失败 ${report.failed.length}（详见下方错误明细）` : ""
+        }。EverOS 后台抽取完成后可在「记忆库」查看。`
       );
-      await handleScanSessions();
+      const refreshed = await ipc.connectorScanSessions(
+        sessionAgent,
+        sessionCustomDir,
+        sessionTargetProject
+      );
+      setScannedSessions(refreshed);
+      setSelectedSessionPaths(
+        new Set(refreshed.filter((s) => !s.alreadyImported).map((s) => s.path))
+      );
     } catch (e) {
-      showToast("error", `导入会话失败: ${String(e)}`);
+      const msg = `导入会话失败: ${String(e)}`;
+      setSessionErrors([msg]);
+      showToast("error", msg);
     } finally {
       setBusy(null);
     }
@@ -210,6 +229,7 @@ export function ConnectorsPage({
         ? selectedObsidianBot?.knowledgeProjectId ?? "global"
         : "global";
     setBusy("scan_obsidian");
+    setObsidianErrors([]);
     try {
       const files = await ipc.connectorScanObsidian(folder, obsidianMode, targetProjectId);
       setScannedObsidian(files);
@@ -224,7 +244,9 @@ export function ConnectorsPage({
           : `扫描到 ${files.length} 篇 Markdown 文档，已自动勾选 ${unimported.size} 篇新增/已变更文档。`
       );
     } catch (e) {
-      showToast("error", `扫描 Obsidian 目录失败: ${String(e)}`);
+      const msg = `扫描 Obsidian 目录失败: ${String(e)}`;
+      setObsidianErrors([msg]);
+      showToast("error", msg);
     } finally {
       setBusy(null);
     }
@@ -241,6 +263,7 @@ export function ConnectorsPage({
         ? selectedObsidianBot?.knowledgeProjectId ?? "global"
         : "global";
     setBusy("import_obsidian");
+    setObsidianErrors([]);
     try {
       const outcome = await ipc.connectorImportObsidian(
         obsidianMode,
@@ -248,21 +271,34 @@ export function ConnectorsPage({
         obsidianCategoryId || "General",
         paths
       );
+      setObsidianErrors(outcome.failed);
       showToast(
         outcome.failed.length > 0 ? "warn" : "ok",
         `Obsidian 批量导入完成：成功 ${outcome.imported}，未变更跳过 ${outcome.skippedUnchanged}，隐私拦截 ${outcome.blockedByPrivacy}${
-          outcome.failed.length > 0 ? `，失败 ${outcome.failed.length}` : ""
+          outcome.failed.length > 0 ? `，失败 ${outcome.failed.length}（详见下方错误明细）` : ""
         }（${
-          outcome.mode === "everos_memory"
-            ? "记忆库抽取模式"
+          outcome.mode === "memory_extraction" || outcome.mode === "everos_memory"
+            ? "记忆库异步抽取模式"
             : outcome.mode === "everos_native"
               ? "EverOS 原生知识库"
-              : "本地 Markdown 直写知识库"
+              : outcome.mode === "local_direct_fallback"
+                ? "本地 Markdown 自动降级直写"
+                : "本地 Markdown 直写知识库"
         }）`
       );
-      await handleScanObsidian();
+      const refreshed = await ipc.connectorScanObsidian(
+        obsidianFolder.trim(),
+        obsidianMode,
+        targetProjectId
+      );
+      setScannedObsidian(refreshed);
+      setSelectedObsidianPaths(
+        new Set(refreshed.filter((f) => !f.alreadyImported).map((f) => f.path))
+      );
     } catch (e) {
-      showToast("error", `Obsidian 导入失败: ${String(e)}`);
+      const msg = `Obsidian 导入失败: ${String(e)}`;
+      setObsidianErrors([msg]);
+      showToast("error", msg);
     } finally {
       setBusy(null);
     }
@@ -518,6 +554,17 @@ export function ConnectorsPage({
               </div>
             </>
           )}
+
+          {sessionErrors.length > 0 && (
+            <div className="banner error" style={{ marginTop: 12, flexDirection: "column" }}>
+              <strong>导入失败明细（共 {sessionErrors.length} 条）：</strong>
+              <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontFamily: "var(--font-mono)", fontSize: 12 }}>
+                {sessionErrors.slice(0, 12).map((err, i) => (
+                  <li key={i}>{err}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       )}
 
@@ -720,6 +767,17 @@ export function ConnectorsPage({
                 })}
               </div>
             </>
+          )}
+
+          {obsidianErrors.length > 0 && (
+            <div className="banner error" style={{ marginTop: 12, flexDirection: "column" }}>
+              <strong>导入失败明细（共 {obsidianErrors.length} 条）：</strong>
+              <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontFamily: "var(--font-mono)", fontSize: 12 }}>
+                {obsidianErrors.slice(0, 12).map((err, i) => (
+                  <li key={i}>{err}</li>
+                ))}
+              </ul>
+            </div>
           )}
         </section>
       )}

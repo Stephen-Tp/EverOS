@@ -150,20 +150,62 @@ impl EverosClient {
         session_id: &str,
         content: &str,
     ) -> Result<(), String> {
-        let now_ms = chrono::Utc::now().timestamp_millis();
+        let turns = vec![("user".to_string(), content.to_string())];
+        self.add_and_flush_turns(port, scope, session_id, &turns, false)
+            .await
+    }
+
+    /// Persist structured `(role, content)` turns via `/api/v2/memory/add` and
+    /// trigger `/api/v2/memory/flush`.
+    ///
+    /// When `async_queue` is true (used for batch Codex / Obsidian imports),
+    /// sends `async_mode: true, defer_extraction: true` so EverOS queues the
+    /// batch durably (HTTP 202) and runs extraction in its background worker
+    /// without blocking or timing out the desktop UI.
+    pub async fn add_and_flush_turns(
+        &self,
+        port: u16,
+        scope: &MemoryScopeConfig,
+        session_id: &str,
+        turns: &[(String, String)],
+        async_queue: bool,
+    ) -> Result<(), String> {
+        if turns.is_empty() {
+            return Ok(());
+        }
+        let base_ms = chrono::Utc::now().timestamp_millis();
+        let messages: Vec<serde_json::Value> = turns
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, text))| !text.trim().is_empty())
+            .map(|(i, (role, text))| {
+                let norm_role = if role == "assistant" { "assistant" } else { "user" };
+                let sender_id = if norm_role == "assistant" {
+                    "assistant"
+                } else {
+                    scope.user_id.as_str()
+                };
+                serde_json::json!({
+                    "sender_id": sender_id,
+                    "role": norm_role,
+                    "timestamp": base_ms + (i as i64) * 1000,
+                    "content": text,
+                })
+            })
+            .collect();
+
+        if messages.is_empty() {
+            return Ok(());
+        }
+
         let add_url = format!("http://127.0.0.1:{port}/api/v2/memory/add");
         let add_payload = serde_json::json!({
             "session_id": session_id,
             "app_id": scope.app_id,
             "project_id": scope.project_id,
-            "messages": [
-                {
-                    "sender_id": scope.user_id,
-                    "role": "user",
-                    "timestamp": now_ms,
-                    "content": content
-                }
-            ]
+            "messages": messages,
+            "defer_extraction": true,
+            "async_mode": async_queue,
         });
 
         let resp = self
@@ -189,7 +231,7 @@ impl EverosClient {
         let f_resp = self
             .http
             .post(&flush_url)
-            .timeout(Duration::from_secs(90))
+            .timeout(Duration::from_secs(120))
             .json(&flush_payload)
             .send()
             .await
