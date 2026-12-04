@@ -258,6 +258,9 @@ pub fn scan_local_sessions(
 
 /// Import selected local Codex / Antigravity sessions into EverOS Memory Hub,
 /// applying Ingress privacy rules and deduplicating via `import_history`.
+/// When `also_archive_to_knowledge` is true, also saves a structured Markdown
+/// session digest into the target space's `ImportedSessions` Knowledge category
+/// so it is immediately browsable and searchable in the Bot and Bot Chat.
 pub async fn import_local_sessions(
     root: &Path,
     port: u16,
@@ -265,6 +268,7 @@ pub async fn import_local_sessions(
     client: &EverosClient,
     source_agent: &str,
     session_paths: &[String],
+    also_archive_to_knowledge: bool,
 ) -> Result<SessionImportReport, String> {
     let rules = list_ingress_rules(root)?;
     let scope_key = format!("{}/{}/memory", scope.app_id, scope.project_id);
@@ -318,6 +322,43 @@ pub async fn import_local_sessions(
         }
 
         let session_id = format!("{source_agent}_{}", &hash[..12]);
+        let title: String = sanitized_turns
+            .iter()
+            .find(|(r, _)| r == "user")
+            .map(|(_, t)| t.lines().next().unwrap_or(t).chars().take(64).collect())
+            .unwrap_or_else(|| format!("{source_agent} 会话 {}", &hash[..8]));
+
+        // Optional immediate Knowledge archive so the Bot has instant searchable context
+        if also_archive_to_knowledge {
+            let tmp_dir = root.join(".shoushou").join("session_archives");
+            if fs::create_dir_all(&tmp_dir).is_ok() {
+                let mut md = format!(
+                    "---\ntitle: \"{}\"\nsource_agent: {}\nsession_id: {}\n---\n\n",
+                    title.replace('"', "'"),
+                    source_agent,
+                    session_id
+                );
+                for (idx, (role, content)) in sanitized_turns.iter().enumerate() {
+                    let heading = if role == "user" {
+                        format!("## 第 {} 轮 · 用户提问", idx + 1)
+                    } else {
+                        format!("## 第 {} 轮 · AI 回复", idx + 1)
+                    };
+                    md.push_str(&format!("{heading}\n\n{content}\n\n"));
+                }
+                let archive_file = tmp_dir.join(format!("{session_id}.md"));
+                if fs::write(&archive_file, &md).is_ok() {
+                    let _ = crate::knowledge_hub::ingest_local_markdown_to_knowledge(
+                        root,
+                        &scope.app_id,
+                        &scope.project_id,
+                        "ImportedSessions",
+                        &archive_file,
+                    );
+                }
+            }
+        }
+
         match client
             .add_and_flush_turns(port, scope, &session_id, &sanitized_turns, true)
             .await
@@ -550,18 +591,44 @@ pub async fn import_obsidian_files(
 
 // ── Agent MCP Detection & Safe One-Click Config Installer ────────────────────
 
-pub fn detect_agents_mcp(port: u16, scope: &MemoryScopeConfig) -> Vec<AgentMcpStatus> {
+const EMBEDDED_SHOUSHOU_MCP: &str =
+    include_str!("../../../../packages/shoushou-mcp/shoushou_mcp.py");
+
+/// Materialize the zero-dependency `shoushou_mcp.py` bridge inside `<EVEROS_ROOT>/.shoushou/`
+/// so Codex, Antigravity, Cursor, and Claude Code can query all Bot knowledge spaces and
+/// EverOS memories directly via `python3` without needing external packages or `uvx`.
+pub fn ensure_shoushou_mcp_script(everos_root: &Path) -> Result<PathBuf, String> {
+    let dir = everos_root.join(".shoushou");
+    fs::create_dir_all(&dir).map_err(|e| format!("创建 .shoushou 目录失败: {e}"))?;
+    let script_path = dir.join("shoushou_mcp.py");
+    fs::write(&script_path, EMBEDDED_SHOUSHOU_MCP)
+        .map_err(|e| format!("写入 shoushou_mcp.py 失败: {e}"))?;
+    Ok(script_path)
+}
+
+pub fn detect_agents_mcp(
+    everos_root: &Path,
+    port: u16,
+    scope: &MemoryScopeConfig,
+) -> Vec<AgentMcpStatus> {
     let base_url = format!("http://127.0.0.1:{port}");
+    let script_path = everos_root
+        .join(".shoushou")
+        .join("shoushou_mcp.py")
+        .to_string_lossy()
+        .to_string();
+    let root_str = everos_root.to_string_lossy().to_string();
+
     let json_snippet = serde_json::to_string_pretty(&serde_json::json!({
         "mcpServers": {
-            "everos": {
-                "command": "uvx",
-                "args": ["everos-mcp"],
+            "shoushou-ever": {
+                "command": "python3",
+                "args": [script_path],
                 "env": {
+                    "EVEROS_ROOT": root_str,
                     "EVEROS_BASE_URL": base_url,
-                    "EVEROS_USER_ID": scope.user_id,
                     "EVEROS_APP_ID": scope.app_id,
-                    "EVEROS_PROJECT_ID": scope.project_id
+                    "EVEROS_USER_ID": scope.user_id
                 }
             }
         }
@@ -571,8 +638,8 @@ pub fn detect_agents_mcp(port: u16, scope: &MemoryScopeConfig) -> Vec<AgentMcpSt
     let codex_path = expand_tilde("~/.codex/config.toml");
     let codex_raw = fs::read_to_string(&codex_path).unwrap_or_default();
     let codex_snippet = format!(
-        "[mcp_servers.everos]\ncommand = \"uvx\"\nargs = [\"everos-mcp\"]\n\n[mcp_servers.everos.env]\nEVEROS_BASE_URL = \"{base_url}\"\nEVEROS_USER_ID = \"{}\"\nEVEROS_APP_ID = \"{}\"\nEVEROS_PROJECT_ID = \"{}\"\n",
-        scope.user_id, scope.app_id, scope.project_id
+        "[mcp_servers.shoushou_ever]\ncommand = \"python3\"\nargs = [\"{script_path}\"]\n\n[mcp_servers.shoushou_ever.env]\nEVEROS_ROOT = \"{root_str}\"\nEVEROS_BASE_URL = \"{base_url}\"\nEVEROS_APP_ID = \"{}\"\nEVEROS_USER_ID = \"{}\"\n",
+        scope.app_id, scope.user_id
     );
 
     let cursor_path = expand_tilde("~/.cursor/mcp.json");
@@ -582,6 +649,8 @@ pub fn detect_agents_mcp(port: u16, scope: &MemoryScopeConfig) -> Vec<AgentMcpSt
     let claude_raw = fs::read_to_string(&claude_path).unwrap_or_default();
 
     let agy_dir = expand_tilde("~/.gemini/antigravity");
+    let agy_cfg = expand_tilde("~/.gemini/antigravity/mcp_config.json");
+    let agy_raw = fs::read_to_string(&agy_cfg).unwrap_or_default();
 
     vec![
         AgentMcpStatus {
@@ -589,7 +658,8 @@ pub fn detect_agents_mcp(port: u16, scope: &MemoryScopeConfig) -> Vec<AgentMcpSt
             name: "Codex (CLI / App)".into(),
             detected: expand_tilde("~/.codex").is_dir(),
             config_path: codex_path.to_string_lossy().to_string(),
-            everos_installed: codex_raw.contains("[mcp_servers.everos]"),
+            everos_installed: codex_raw.contains("[mcp_servers.shoushou_ever]")
+                || codex_raw.contains("[mcp_servers.everos]"),
             can_auto_install: true,
             manual_snippet: codex_snippet,
         },
@@ -597,12 +667,9 @@ pub fn detect_agents_mcp(port: u16, scope: &MemoryScopeConfig) -> Vec<AgentMcpSt
             agent_id: "antigravity".into(),
             name: "Antigravity".into(),
             detected: agy_dir.is_dir() || expand_tilde("~/.gemini/jetski").is_dir(),
-            config_path: expand_tilde("~/.gemini/antigravity/mcp_config.json")
-                .to_string_lossy()
-                .to_string(),
-            everos_installed: fs::read_to_string(expand_tilde("~/.gemini/antigravity/mcp_config.json"))
-                .map(|s| s.contains("\"everos\""))
-                .unwrap_or(false),
+            config_path: agy_cfg.to_string_lossy().to_string(),
+            everos_installed: agy_raw.contains("\"shoushou-ever\"")
+                || agy_raw.contains("\"everos\""),
             can_auto_install: true,
             manual_snippet: json_snippet.clone(),
         },
@@ -611,7 +678,8 @@ pub fn detect_agents_mcp(port: u16, scope: &MemoryScopeConfig) -> Vec<AgentMcpSt
             name: "Cursor".into(),
             detected: expand_tilde("~/.cursor").is_dir(),
             config_path: cursor_path.to_string_lossy().to_string(),
-            everos_installed: cursor_raw.contains("\"everos\""),
+            everos_installed: cursor_raw.contains("\"shoushou-ever\"")
+                || cursor_raw.contains("\"everos\""),
             can_auto_install: true,
             manual_snippet: json_snippet.clone(),
         },
@@ -620,11 +688,12 @@ pub fn detect_agents_mcp(port: u16, scope: &MemoryScopeConfig) -> Vec<AgentMcpSt
             name: "Claude Code".into(),
             detected: claude_path.is_file() || expand_tilde("~/.claude").is_dir(),
             config_path: claude_path.to_string_lossy().to_string(),
-            everos_installed: claude_raw.contains("\"everos\""),
+            everos_installed: claude_raw.contains("\"shoushou-ever\"")
+                || claude_raw.contains("\"everos\""),
             can_auto_install: false,
             manual_snippet: format!(
-                "claude mcp add everos -e EVEROS_BASE_URL={base_url} -e EVEROS_USER_ID={} -e EVEROS_APP_ID={} -e EVEROS_PROJECT_ID={} -- uvx everos-mcp",
-                scope.user_id, scope.app_id, scope.project_id
+                "claude mcp add shoushou-ever -e EVEROS_ROOT=\"{root_str}\" -e EVEROS_BASE_URL={base_url} -e EVEROS_APP_ID={} -e EVEROS_USER_ID={} -- python3 \"{script_path}\"",
+                scope.app_id, scope.user_id
             ),
         },
     ]
@@ -639,15 +708,20 @@ fn backup_file_before_write(everos_root: &Path, target: &Path, label: &str) {
     }
 }
 
-/// Safely install `everos-mcp` entry into Codex, Antigravity, or Cursor config
-/// (backing up the original file first and preserving all other MCP servers).
+/// Safely install `shoushou-ever` MCP server (exposing ALL Bots' Knowledge Bases +
+/// EverOS Memories) into Codex, Antigravity, or Cursor config, backing up first.
 pub fn install_agent_mcp(
     everos_root: &Path,
     agent_id: &str,
     port: u16,
     scope: &MemoryScopeConfig,
 ) -> Result<String, String> {
+    let script_path = ensure_shoushou_mcp_script(everos_root)?
+        .to_string_lossy()
+        .to_string();
+    let root_str = everos_root.to_string_lossy().to_string();
     let base_url = format!("http://127.0.0.1:{port}");
+
     match agent_id {
         "codex" => {
             let path = expand_tilde("~/.codex/config.toml");
@@ -671,23 +745,26 @@ pub fn install_agent_mcp(
                 .ok_or_else(|| "mcp_servers 字段不是表".to_string())?;
 
             let mut env_tbl = toml::map::Map::new();
+            env_tbl.insert("EVEROS_ROOT".into(), toml::Value::String(root_str));
             env_tbl.insert("EVEROS_BASE_URL".into(), toml::Value::String(base_url));
-            env_tbl.insert("EVEROS_USER_ID".into(), toml::Value::String(scope.user_id.clone()));
             env_tbl.insert("EVEROS_APP_ID".into(), toml::Value::String(scope.app_id.clone()));
-            env_tbl.insert("EVEROS_PROJECT_ID".into(), toml::Value::String(scope.project_id.clone()));
+            env_tbl.insert("EVEROS_USER_ID".into(), toml::Value::String(scope.user_id.clone()));
 
-            let mut everos_tbl = toml::map::Map::new();
-            everos_tbl.insert("command".into(), toml::Value::String("uvx".into()));
-            everos_tbl.insert(
+            let mut srv_tbl = toml::map::Map::new();
+            srv_tbl.insert("command".into(), toml::Value::String("python3".into()));
+            srv_tbl.insert(
                 "args".into(),
-                toml::Value::Array(vec![toml::Value::String("everos-mcp".into())]),
+                toml::Value::Array(vec![toml::Value::String(script_path)]),
             );
-            everos_tbl.insert("env".into(), toml::Value::Table(env_tbl));
-            mcp_servers.insert("everos".into(), toml::Value::Table(everos_tbl));
+            srv_tbl.insert("env".into(), toml::Value::Table(env_tbl));
+            mcp_servers.insert("shoushou_ever".into(), toml::Value::Table(srv_tbl));
 
             let serialized = toml::to_string_pretty(&root_val).map_err(|e| e.to_string())?;
             fs::write(&path, serialized).map_err(|e| format!("写入 Codex 配置失败: {e}"))?;
-            Ok(format!("已备份原配置并写入 {}", path.display()))
+            Ok(format!(
+                "已部署 shoushou_mcp.py 并备份写入 {}（重启 Codex 新会话即可调用 list_bots / search_bot_knowledge / search_memory）",
+                path.display()
+            ))
         }
         "cursor" | "antigravity" => {
             let path = if agent_id == "cursor" {
@@ -707,19 +784,22 @@ pub fn install_agent_mcp(
             if root_val.get("mcpServers").is_none() {
                 root_val["mcpServers"] = serde_json::json!({});
             }
-            root_val["mcpServers"]["everos"] = serde_json::json!({
-                "command": "uvx",
-                "args": ["everos-mcp"],
+            root_val["mcpServers"]["shoushou-ever"] = serde_json::json!({
+                "command": "python3",
+                "args": [script_path],
                 "env": {
+                    "EVEROS_ROOT": root_str,
                     "EVEROS_BASE_URL": base_url,
-                    "EVEROS_USER_ID": scope.user_id,
                     "EVEROS_APP_ID": scope.app_id,
-                    "EVEROS_PROJECT_ID": scope.project_id
+                    "EVEROS_USER_ID": scope.user_id
                 }
             });
             let pretty = serde_json::to_string_pretty(&root_val).map_err(|e| e.to_string())?;
             fs::write(&path, pretty).map_err(|e| format!("写入 {agent_id} MCP 配置失败: {e}"))?;
-            Ok(format!("已备份原配置并写入 {}", path.display()))
+            Ok(format!(
+                "已部署 shoushou_mcp.py 并备份写入 {}（重启/刷新 MCP 后即可直接检索全部 Bot 知识库与个人记忆）",
+                path.display()
+            ))
         }
         _ => Err("该 Agent 请复制右侧命令手动安装".to_string()),
     }

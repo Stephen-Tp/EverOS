@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AgentMcpStatus,
+  BotChatMessage,
+  BotChatReply,
   BotKnowledgeSearchResult,
   BotProfile,
   ControlledRunReport,
@@ -359,9 +361,11 @@ export const ipc = {
 
   // ── M2: Memory Hub ───────────────────────────────────────────────────────
 
-  async memoryLoadHub(): Promise<MemoryHubSnapshot> {
+  async memoryLoadHub(projectFilter?: string | null): Promise<MemoryHubSnapshot> {
     if (isTauriRuntime()) {
-      return invoke("memory_load_hub");
+      return invoke("memory_load_hub", {
+        projectFilter: projectFilter ?? null,
+      });
     }
     return {
       counts: { profile: 2, behaviors: 1, episodic: 2, foresights: 1, skills: 1, cases: 0 },
@@ -924,13 +928,15 @@ export const ipc = {
   async connectorImportSessions(
     sourceAgent: string,
     sessionPaths: string[],
-    targetProjectId?: string | null
+    targetProjectId?: string | null,
+    alsoArchiveToKnowledge = true
   ): Promise<SessionImportReport> {
     if (isTauriRuntime()) {
       return invoke("connector_import_sessions", {
         sourceAgent,
         sessionPaths,
         targetProjectId: targetProjectId ?? null,
+        alsoArchiveToKnowledge,
       });
     }
     return {
@@ -1002,7 +1008,8 @@ export const ipc = {
         configPath: "~/.codex/config.toml",
         everosInstalled: false,
         canAutoInstall: true,
-        manualSnippet: '[mcp_servers.everos]\nurl = "http://127.0.0.1:8000/mcp"',
+        manualSnippet:
+          '[mcp_servers.shoushou_ever]\ncommand = "python3"\nargs = ["/Volumes/SSD/EverOS-data/.shoushou/shoushou_mcp.py"]',
       },
       {
         agentId: "antigravity",
@@ -1011,7 +1018,8 @@ export const ipc = {
         configPath: "~/.gemini/antigravity/mcp_config.json",
         everosInstalled: false,
         canAutoInstall: true,
-        manualSnippet: '{\n  "mcpServers": {\n    "everos": { "serverUrl": "http://127.0.0.1:8000/mcp" }\n  }\n}',
+        manualSnippet:
+          '{\n  "mcpServers": {\n    "shoushou-ever": { "command": "python3", "args": ["/Volumes/SSD/EverOS-data/.shoushou/shoushou_mcp.py"] }\n  }\n}',
       },
     ];
   },
@@ -1020,6 +1028,53 @@ export const ipc = {
     if (isTauriRuntime()) {
       return invoke("connector_install_mcp", { agentId });
     }
-    return `已为 ${agentId} 写入 EverOS MCP 配置（Preview）`;
+    return `已为 ${agentId} 写入 shoushou-ever MCP 配置（Preview）`;
+  },
+
+  // ── M5: EverMe-style Multi-Bot Chat ──────────────────────────────────────
+
+  async botChatList(botId: string, limit = 60): Promise<BotChatMessage[]> {
+    if (isTauriRuntime()) {
+      return invoke("bot_chat_list", { botId, limit });
+    }
+    return [];
+  },
+
+  async botChatSend(
+    botId: string,
+    message: string,
+    autoRemember = true
+  ): Promise<BotChatReply> {
+    if (isTauriRuntime()) {
+      return invoke("bot_chat_send", { botId, message, autoRemember });
+    }
+    const now = new Date().toISOString();
+    return {
+      userMessage: {
+        messageId: "u-preview",
+        botId,
+        role: "user",
+        content: message,
+        citations: [],
+        createdAt: now,
+      },
+      assistantMessage: {
+        messageId: "a-preview",
+        botId,
+        role: "assistant",
+        content: `（Preview 回复）已结合 Bot「${botId}」的专属知识库与个人记忆回答：${message}`,
+        citations: [],
+        createdAt: now,
+      },
+      remembered: autoRemember,
+      knowledgeDegraded: !previewConfig.models.rerankEnabled,
+    };
+  },
+
+  async botChatClear(botId: string): Promise<number> {
+    if (isTauriRuntime()) {
+      return invoke("bot_chat_clear", { botId });
+    }
+    return 0;
   },
 };

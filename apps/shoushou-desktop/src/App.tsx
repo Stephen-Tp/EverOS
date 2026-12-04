@@ -3,12 +3,14 @@ import {
   BookOpen,
   Brain,
   LayoutDashboard,
+  MessageSquare,
   Plug,
   Search,
   Settings,
 } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
 import { ipc, isTauriRuntime } from "./lib/ipc";
+import { BotChatPage } from "./pages/BotChatPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { KnowledgeBasePage } from "./pages/KnowledgeBasePage";
 import { MemoryHubPage } from "./pages/MemoryHubPage";
@@ -21,24 +23,28 @@ import type {
   OverviewCounts,
 } from "./types/ipc";
 
-type PageKey = "dashboard" | "memory" | "knowledge" | "connectors" | "settings";
+type PageKey = "dashboard" | "chat" | "memory" | "knowledge" | "connectors" | "settings";
 
 const PAGE_META: Record<PageKey, { title: string; subtitle: string }> = {
   dashboard: {
     title: "概览",
     subtitle: "EverOS 本地引擎托管状态、能力探测与快捷检索",
   },
+  chat: {
+    title: "Bot 对话",
+    subtitle: "类似 EverMe 的多性格分身对话：自动召回 Bot 专属知识库与个人长期记忆",
+  },
   memory: {
     title: "记忆库",
-    subtitle: "四分类记忆树、溯源链、受控锁保护与 Git Diff 回滚",
+    subtitle: "跨空间四分类记忆树（全局 + 全部 Bot）、溯源链、受控锁保护与 Git Diff 回滚",
   },
   knowledge: {
     title: "多 Bot 知识库",
     subtitle: "按 Bot 性格隔离的 L0/L1/L2 知识空间（支持无 Rerank 本地直写降级）",
   },
   connectors: {
-    title: "连接器中心",
-    subtitle: "Codex / Antigravity 历史会话导入、Obsidian 批量导入与 Agent MCP 一键接入",
+    title: "连接器与导入",
+    subtitle: "Codex / Antigravity 历史会话导入、Obsidian 批量导入与多 Bot MCP 一键接入",
   },
   settings: {
     title: "设置与模型中心",
@@ -179,6 +185,16 @@ export function App() {
           </button>
 
           <button
+            id="nav-chat"
+            className={`nav-item ${page === "chat" ? "active" : ""}`}
+            onClick={() => setPage("chat")}
+          >
+            <span className="nav-item-left">
+              <MessageSquare size={15} /> Bot 对话
+            </span>
+          </button>
+
+          <button
             id="nav-memory"
             className={`nav-item ${page === "memory" ? "active" : ""}`}
             onClick={() => setPage("memory")}
@@ -254,9 +270,14 @@ export function App() {
           </div>
         </header>
 
-        {page === "memory" || page === "knowledge" ? (
+        {page === "chat" || page === "memory" || page === "knowledge" ? (
           <div style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-            {page === "memory" ? (
+            {page === "chat" ? (
+              <BotChatPage
+                engineStatus={engineStatus}
+                onOpenBotKnowledge={() => setPage("knowledge")}
+              />
+            ) : page === "memory" ? (
               <MemoryHubPage engineStatus={engineStatus} />
             ) : (
               <KnowledgeBasePage

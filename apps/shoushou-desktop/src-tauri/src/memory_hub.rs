@@ -174,14 +174,49 @@ fn extract_inline_field(body: &str, key: &str) -> Option<String> {
     None
 }
 
+fn extract_markdown_section(body: &str, heading: &str) -> Option<String> {
+    let target_h3 = format!("### {heading}");
+    let target_h2 = format!("## {heading}");
+    let mut collecting = false;
+    let mut lines = Vec::new();
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.eq_ignore_ascii_case(&target_h3) || trimmed.eq_ignore_ascii_case(&target_h2) {
+            collecting = true;
+            continue;
+        }
+        if collecting {
+            if trimmed.starts_with("## ") || trimmed.starts_with("### ") {
+                break;
+            }
+            lines.push(line);
+        }
+    }
+    let joined = lines.join("\n").trim().to_string();
+    if joined.is_empty() {
+        None
+    } else {
+        Some(joined)
+    }
+}
+
 fn extract_heading_or_first_line(body: &str, fallback: &str) -> String {
+    if let Some(subj) = extract_markdown_section(body, "Subject") {
+        if let Some(first) = subj.lines().find(|l| !l.trim().is_empty()) {
+            return first.trim().chars().take(72).collect();
+        }
+    }
     for line in body.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with("**") {
             continue;
         }
         if let Some(h) = trimmed.strip_prefix("### ") {
-            return h.trim().to_string();
+            let clean = h.trim();
+            if !matches!(clean, "Subject" | "Summary" | "Content") {
+                return clean.to_string();
+            }
+            continue;
         }
         if let Some(h) = trimmed.strip_prefix("## ") {
             if !h.trim().starts_with("ep_") && !h.trim().starts_with("af_") {
@@ -203,18 +238,115 @@ fn looks_like_foresight(text: &str) -> bool {
     KEYWORDS.iter().any(|k| lower.contains(&k.to_lowercase()))
 }
 
-/// Load the full 4 + 2 Memory Hub snapshot from `<EVEROS_ROOT>`.
+/// Load the full 4 + 2 Memory Hub snapshot across all project spaces (`global` + all Bots).
 pub fn load_memory_hub(
     root: &Path,
     scope: &MemoryScopeConfig,
 ) -> Result<MemoryHubSnapshot, String> {
-    let base = scope_base_dir(root, scope);
+    load_memory_hub_for_project(root, scope, None)
+}
+
+/// Load the 4 + 2 Memory Hub snapshot for a specific `project_id` or across
+/// all discovered spaces (`project_filter == None || Some("ALL")`).
+pub fn load_memory_hub_for_project(
+    root: &Path,
+    scope: &MemoryScopeConfig,
+    project_filter: Option<&str>,
+) -> Result<MemoryHubSnapshot, String> {
+    let filter_proj = project_filter
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("ALL"));
+
+    let mut scope_bases: Vec<(String, PathBuf)> = Vec::new();
+    let (app_dir_name, default_proj_dir) = scope.disk_segments();
+    let app_root = root.join(&app_dir_name);
+
+    if let Some(pid) = filter_proj {
+        let mut s = scope.clone();
+        s.project_id = pid.to_string();
+        scope_bases.push((pid.to_string(), scope_base_dir(root, &s)));
+    } else {
+        // Discover all project directories under `<app_dir>` (e.g. `global`, `bot_frontend`, ...)
+        if app_root.is_dir() {
+            if let Ok(rd) = fs::read_dir(&app_root) {
+                let mut dirs: Vec<(String, PathBuf)> = rd
+                    .filter_map(|e| e.ok())
+                    .filter(|e| {
+                        let name = e.file_name().to_string_lossy().to_string();
+                        e.path().is_dir() && !name.starts_with('.')
+                    })
+                    .map(|e| {
+                        let name = e.file_name().to_string_lossy().to_string();
+                        let logical = if name == "default_project" {
+                            "default".to_string()
+                        } else {
+                            name
+                        };
+                        (logical, e.path())
+                    })
+                    .collect();
+                dirs.sort_by(|a, b| a.0.cmp(&b.0));
+                scope_bases.extend(dirs);
+            }
+        }
+        // Always include the configured default scope if not yet in list
+        let default_base = app_root.join(&default_proj_dir);
+        if !scope_bases.iter().any(|(_, p)| p == &default_base) {
+            scope_bases.push((scope.project_id.clone(), default_base));
+        }
+        // Also check `default_app/default_project` in case everos-mcp wrote with defaults
+        let fallback_default = root.join("default_app").join("default_project");
+        if fallback_default.is_dir() && !scope_bases.iter().any(|(_, p)| p == &fallback_default) {
+            scope_bases.push(("default".to_string(), fallback_default));
+        }
+    }
+
     let locks = list_locks(root).unwrap_or_default();
     let lock_map: HashMap<(String, String), (bool, Option<String>)> = locks
         .into_iter()
         .map(|l| ((l.target_path, l.entry_key), (true, l.reason)))
         .collect();
 
+    let mut items = Vec::new();
+    let mut do_not_record = Vec::new();
+
+    for (proj_label, base) in scope_bases {
+        load_single_scope_base(
+            root,
+            &base,
+            &proj_label,
+            &scope.user_id,
+            &lock_map,
+            &mut items,
+            &mut do_not_record,
+        );
+    }
+
+    let counts = MemoryCategoryCounts {
+        profile: items.iter().filter(|i| i.category == "profile").count(),
+        behaviors: items.iter().filter(|i| i.category == "behaviors").count(),
+        episodic: items.iter().filter(|i| i.category == "episodic").count(),
+        foresights: items.iter().filter(|i| i.category == "foresights").count(),
+        skills: items.iter().filter(|i| i.category == "skills").count(),
+        cases: items.iter().filter(|i| i.category == "cases").count(),
+    };
+
+    Ok(MemoryHubSnapshot {
+        counts,
+        items,
+        do_not_record,
+    })
+}
+
+fn load_single_scope_base(
+    root: &Path,
+    base: &Path,
+    proj_label: &str,
+    primary_user_id: &str,
+    lock_map: &HashMap<(String, String), (bool, Option<String>)>,
+    items: &mut Vec<MemoryItem>,
+    do_not_record: &mut Vec<DoNotRecordItem>,
+) {
     let lookup_lock = |rel: &str, key: &str| -> (bool, Option<String>) {
         lock_map
             .get(&(rel.to_string(), key.to_string()))
@@ -223,10 +355,30 @@ pub fn load_memory_hub(
             .unwrap_or((false, None))
     };
 
-    let mut items = Vec::new();
-    let mut do_not_record = Vec::new();
+    // Collect all user directories under `base/users/` (so `stephen`, `default`, `default-user`, etc. all appear)
+    let mut user_dirs: Vec<(String, PathBuf)> = Vec::new();
+    let users_root = base.join("users");
+    if users_root.is_dir() {
+        if let Ok(rd) = fs::read_dir(&users_root) {
+            for e in rd.filter_map(|x| x.ok()) {
+                let name = e.file_name().to_string_lossy().to_string();
+                if e.path().is_dir() && !name.starts_with('.') {
+                    user_dirs.push((name, e.path()));
+                }
+            }
+        }
+    }
+    if user_dirs.is_empty() {
+        user_dirs.push((primary_user_id.to_string(), users_root.join(primary_user_id)));
+    }
+    user_dirs.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let user_dir = base.join("users").join(&scope.user_id);
+    for (uid, user_dir) in user_dirs {
+        let space_tag = if proj_label == "global" || proj_label == "default" {
+            String::new()
+        } else {
+            format!("[{proj_label}] ")
+        };
 
     // 1. Profile & Behaviors from `user.md`
     let user_md_path = user_dir.join("user.md");
@@ -248,10 +400,10 @@ pub fn load_memory_hub(
 
         // Main Profile document item (editable full Markdown)
         items.push(MemoryItem {
-            id: format!("profile_main_{}", scope.user_id),
+            id: format!("profile_main_{proj_label}_{uid}"),
             category: "profile".to_string(),
-            sub_group: Some("核心画像 (user.md)".to_string()),
-            title: format!("{} 的个人核心画像", scope.user_id),
+            sub_group: Some(format!("{space_tag}核心画像 (user.md)")),
+            title: format!("{space_tag}{uid} 的个人核心画像"),
             summary: if summary.is_empty() {
                 "点击查看或编辑 user.md 完整画像文件".to_string()
             } else {
@@ -548,12 +700,14 @@ pub fn load_memory_hub(
                 }
 
                 let (lck, rsn) = lookup_lock(&rel, &span.entry_id);
+                let parsed_summary = extract_markdown_section(&span.body, "Summary")
+                    .unwrap_or_else(|| summary.clone());
                 let item = MemoryItem {
-                    id: format!("ep_{}", span.entry_id),
+                    id: format!("ep_{proj_label}_{}", span.entry_id),
                     category: "episodic".to_string(),
                     sub_group: file_date.clone(),
-                    title: subject.clone(),
-                    summary: summary.clone(),
+                    title: format!("{space_tag}{subject}"),
+                    summary: parsed_summary.chars().take(160).collect(),
                     content: span.body.clone(),
                     rel_path: rel.clone(),
                     entry_key: span.entry_id.clone(),
@@ -573,7 +727,7 @@ pub fn load_memory_hub(
                 // Also surface future/plan episodes inside `foresights` view
                 if looks_like_foresight(&subject) || looks_like_foresight(&span.body) {
                     let mut fs_item = item.clone();
-                    fs_item.id = format!("fore_{}", span.entry_id);
+                    fs_item.id = format!("fore_{proj_label}_{}", span.entry_id);
                     fs_item.category = "foresights".to_string();
                     fs_item.sub_group = Some("自动提取前瞻".to_string());
                     items.push(fs_item);
@@ -582,6 +736,7 @@ pub fn load_memory_hub(
             }
         }
     }
+    } // end for (uid, user_dir)
 
     // 4. Agent Skills & Cases (`agents/<aid>/skills/skill_*/SKILL.md`, `.cases/`)
     let agents_dir = base.join("agents");
@@ -614,7 +769,7 @@ pub fn load_memory_hub(
                         .to_string();
                     let (lck, rsn) = lookup_lock(&rel, "file");
                     items.push(MemoryItem {
-                        id: format!("skill_{name}"),
+                        id: format!("skill_{proj_label}_{name}"),
                         category: "skills".to_string(),
                         sub_group: Some("Agent Skill".to_string()),
                         title: name,
@@ -652,7 +807,7 @@ pub fn load_memory_hub(
                         let sid = extract_inline_field(&span.body, "session_id");
                         let (lck, rsn) = lookup_lock(&rel, &span.entry_id);
                         items.push(MemoryItem {
-                            id: format!("case_{}", span.entry_id),
+                            id: format!("case_{proj_label}_{}", span.entry_id),
                             category: "cases".to_string(),
                             sub_group: Some("Agent 轨迹案例".to_string()),
                             title: extract_heading_or_first_line(&span.body, &span.entry_id),
@@ -677,21 +832,6 @@ pub fn load_memory_hub(
             }
         }
     }
-
-    let counts = MemoryCategoryCounts {
-        profile: items.iter().filter(|i| i.category == "profile").count(),
-        behaviors: items.iter().filter(|i| i.category == "behaviors").count(),
-        episodic: items.iter().filter(|i| i.category == "episodic").count(),
-        foresights: items.iter().filter(|i| i.category == "foresights").count(),
-        skills: items.iter().filter(|i| i.category == "skills").count(),
-        cases: items.iter().filter(|i| i.category == "cases").count(),
-    };
-
-    Ok(MemoryHubSnapshot {
-        counts,
-        items,
-        do_not_record,
-    })
 }
 
 /// Update either a whole Markdown file (`entry_key == "file"`) or a specific

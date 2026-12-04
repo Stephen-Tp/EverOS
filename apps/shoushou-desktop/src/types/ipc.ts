@@ -409,3 +409,28 @@ export interface AgentMcpStatus {
   canAutoInstall: boolean;
   manualSnippet: string;
 }
+
+// ── M5: EverMe-style Multi-Bot Chat ──────────────────────────────────────────
+
+export interface ChatCitation {
+  kind: "knowledge" | "memory" | "profile" | string;
+  title: string;
+  snippet: string;
+  source: string;
+}
+
+export interface BotChatMessage {
+  messageId: string;
+  botId: string;
+  role: "user" | "assistant" | string;
+  content: string;
+  citations: ChatCitation[];
+  createdAt: string;
+}
+
+export interface BotChatReply {
+  userMessage: BotChatMessage;
+  assistantMessage: BotChatMessage;
+  remembered: boolean;
+  knowledgeDegraded: boolean;
+}

@@ -347,7 +347,7 @@ impl EverosClient {
         }
     }
 
-    async fn search_memory(
+    pub async fn search_memory(
         &self,
         port: u16,
         scope: &MemoryScopeConfig,

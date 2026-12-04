@@ -158,6 +158,17 @@ pub fn open_db(root: &Path) -> Result<Connection, String> {
             imported_at  TEXT NOT NULL,
             PRIMARY KEY (source_path, target_kind, target_scope)
         );
+
+        CREATE TABLE IF NOT EXISTS bot_chat_messages (
+            message_id     TEXT PRIMARY KEY,
+            bot_id         TEXT NOT NULL,
+            role           TEXT NOT NULL,
+            content        TEXT NOT NULL,
+            citations_json TEXT NOT NULL DEFAULT '[]',
+            created_at     TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_bot_chat_bot_time
+            ON bot_chat_messages (bot_id, created_at);
         ",
     )
     .map_err(|e| format!("初始化治理数据库表失败: {e}"))?;

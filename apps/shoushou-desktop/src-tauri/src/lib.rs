@@ -1,3 +1,4 @@
+mod bot_chat;
 mod bots;
 mod config_mgr;
 mod connectors;
@@ -9,6 +10,10 @@ mod memory_hub;
 mod storage_guard;
 mod tray;
 
+use bot_chat::{
+    clear_bot_chat_messages, list_bot_chat_messages, send_bot_chat_message, BotChatMessage,
+    BotChatReply,
+};
 use bots::{delete_bot, list_bots, upsert_bot, BotProfile, UpsertBotRequest};
 use connectors::{
     detect_agents_mcp, import_local_sessions, import_obsidian_files, install_agent_mcp,
@@ -44,9 +49,9 @@ use governance::window::{
     set_controlled_ome_mode, ControlledRunReport, ResolveSuggestionRequest,
 };
 use memory_hub::{
-    add_do_not_record_topic, export_memory_hub, load_memory_hub, remove_do_not_record_topic,
-    save_custom_memory_doc, update_memory_markdown, DoNotRecordItem, ExportResult,
-    MemoryHubSnapshot,
+    add_do_not_record_topic, export_memory_hub, load_memory_hub_for_project,
+    remove_do_not_record_topic, save_custom_memory_doc, update_memory_markdown, DoNotRecordItem,
+    ExportResult, MemoryHubSnapshot,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -251,9 +256,12 @@ async fn unified_search(
 // ── M2 Memory Hub IPC Commands ───────────────────────────────────────────────
 
 #[tauri::command]
-async fn memory_load_hub(state: State<'_, AppState>) -> Result<MemoryHubSnapshot, String> {
+async fn memory_load_hub(
+    state: State<'_, AppState>,
+    project_filter: Option<String>,
+) -> Result<MemoryHubSnapshot, String> {
     let (cfg, root) = state.resolve_active_root().await;
-    load_memory_hub(&root, &cfg.memory_scope)
+    load_memory_hub_for_project(&root, &cfg.memory_scope, project_filter.as_deref())
 }
 
 #[tauri::command]
@@ -708,6 +716,7 @@ async fn connector_import_sessions(
     source_agent: String,
     session_paths: Vec<String>,
     target_project_id: Option<String>,
+    also_archive_to_knowledge: Option<bool>,
 ) -> Result<SessionImportReport, String> {
     let (cfg, root) = state.resolve_active_root().await;
     let port = state
@@ -720,7 +729,16 @@ async fn connector_import_sessions(
     if let Some(proj) = target_project_id.filter(|s| !s.trim().is_empty()) {
         scope.project_id = proj;
     }
-    import_local_sessions(&root, port, &scope, &state.client, &source_agent, &session_paths).await
+    import_local_sessions(
+        &root,
+        port,
+        &scope,
+        &state.client,
+        &source_agent,
+        &session_paths,
+        also_archive_to_knowledge.unwrap_or(true),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -766,14 +784,14 @@ async fn connector_import_obsidian(
 
 #[tauri::command]
 async fn connector_detect_agents(state: State<'_, AppState>) -> Result<Vec<AgentMcpStatus>, String> {
-    let cfg = state.config.lock().await.clone();
+    let (cfg, root) = state.resolve_active_root().await;
     let port = state
         .proc
         .lock()
         .await
         .port
         .unwrap_or(cfg.preferred_port);
-    Ok(detect_agents_mcp(port, &cfg.memory_scope))
+    Ok(detect_agents_mcp(&root, port, &cfg.memory_scope))
 }
 
 #[tauri::command]
@@ -789,6 +807,49 @@ async fn connector_install_mcp(
         .port
         .unwrap_or(cfg.preferred_port);
     install_agent_mcp(&root, &agent_id, port, &cfg.memory_scope)
+}
+
+// ── M5: EverMe-style Multi-Bot Chat ──────────────────────────────────────────
+
+#[tauri::command]
+async fn bot_chat_list(
+    state: State<'_, AppState>,
+    bot_id: String,
+    limit: Option<usize>,
+) -> Result<Vec<BotChatMessage>, String> {
+    let (_, root) = state.resolve_active_root().await;
+    list_bot_chat_messages(&root, &bot_id, limit.unwrap_or(60))
+}
+
+#[tauri::command]
+async fn bot_chat_send(
+    state: State<'_, AppState>,
+    bot_id: String,
+    message: String,
+    auto_remember: Option<bool>,
+) -> Result<BotChatReply, String> {
+    let (cfg, root) = state.resolve_active_root().await;
+    let (port, caps) = {
+        let proc = state.proc.lock().await;
+        (proc.port, proc.capabilities.clone())
+    };
+    send_bot_chat_message(
+        &root,
+        &cfg,
+        &state.client,
+        port,
+        &caps,
+        &bot_id,
+        &message,
+        auto_remember.unwrap_or(true),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn bot_chat_clear(state: State<'_, AppState>, bot_id: String) -> Result<usize, String> {
+    let (_, root) = state.resolve_active_root().await;
+    clear_bot_chat_messages(&root, &bot_id)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -854,6 +915,9 @@ pub fn run() {
             connector_import_obsidian,
             connector_detect_agents,
             connector_install_mcp,
+            bot_chat_list,
+            bot_chat_send,
+            bot_chat_clear,
         ])
         .build(tauri::generate_context!())
         .expect("error while building 兽兽Ever desktop application");

@@ -49,6 +49,7 @@ export function ConnectorsPage({
   const [sessionAgent, setSessionAgent] = useState<"codex" | "antigravity">("codex");
   const [sessionCustomDir, setSessionCustomDir] = useState("");
   const [sessionTargetProject, setSessionTargetProject] = useState("global");
+  const [archiveSessionsToKb, setArchiveSessionsToKb] = useState(true);
   const [scannedSessions, setScannedSessions] = useState<ScannedSession[]>([]);
   const [selectedSessionPaths, setSelectedSessionPaths] = useState<Set<string>>(new Set());
 
@@ -189,7 +190,8 @@ export function ConnectorsPage({
       const report = await ipc.connectorImportSessions(
         sessionAgent,
         paths,
-        sessionTargetProject
+        sessionTargetProject,
+        archiveSessionsToKb
       );
       setSessionErrors(report.failed);
       showToast(
@@ -455,6 +457,26 @@ export function ConnectorsPage({
                   {busy === "scan_sessions" ? "扫描中..." : "扫描会话"}
                 </button>
               </div>
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  marginTop: 6,
+                  cursor: "pointer",
+                  fontSize: 12.5,
+                  color: "var(--ink-secondary)",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={archiveSessionsToKb}
+                  onChange={(e) => setArchiveSessionsToKb(e.target.checked)}
+                />
+                <span>
+                  同时将对话纪要归档到目标空间的知识库（<code>ImportedSessions</code> 分类，立即可在「多 Bot 知识库」与「Bot 对话」中查到，无需等待后台 LLM 抽取）
+                </span>
+              </label>
             </div>
           </div>
 
@@ -787,9 +809,9 @@ export function ConnectorsPage({
         <section className="panel">
           <div className="panel-header">
             <div>
-              <h2 className="panel-title">本地 AI Agent MCP 一键接入</h2>
+              <h2 className="panel-title">本地 AI Agent MCP 一键接入（多 Bot 知识库 + 个人记忆）</h2>
               <p className="panel-desc">
-                让 Codex、Antigravity、Cursor、Claude Code 在对话时直接读写你的本地 EverOS 记忆与 Bot 知识库。写入任何配置文件前都会先在 <code>.shoushou/backups/</code> 自动备份。
+                点击安装会自动在 <code>.shoushou/shoushou_mcp.py</code> 部署零依赖本地 MCP Bridge（无需联网或 <code>uvx</code>），并备份原配置后写入 Codex / Antigravity / Cursor。
               </p>
             </div>
             <button
@@ -802,6 +824,17 @@ export function ConnectorsPage({
             >
               <RefreshCw size={13} /> 重新探测
             </button>
+          </div>
+
+          <div className="banner info" style={{ marginBottom: 14, flexDirection: "column", gap: 4 }}>
+            <strong>接入后，Codex / Antigravity 可直接调用以下 6 个工具共享你的 Bot 知识与记忆：</strong>
+            <div style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+              <code>list_bots</code>（查看全部 Bot 与人设）·{" "}
+              <code>search_bot_knowledge(bot_id=&quot;frontend&quot;, query=...)</code>（查前端 Bot 知识库）·{" "}
+              <code>read_bot_document</code>（读完整章节）·{" "}
+              <code>get_user_profile</code>（读个人画像）·{" "}
+              <code>search_memory</code> / <code>save_memory</code>（读写长期记忆）
+            </div>
           </div>
 
           <div className="agent-grid">
