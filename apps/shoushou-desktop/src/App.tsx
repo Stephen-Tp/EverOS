@@ -10,6 +10,7 @@ import {
 import { CommandPalette } from "./components/CommandPalette";
 import { ipc, isTauriRuntime } from "./lib/ipc";
 import { DashboardPage } from "./pages/DashboardPage";
+import { MemoryHubPage } from "./pages/MemoryHubPage";
 import { OnboardingWizard } from "./pages/OnboardingWizard";
 import { RoadmapPlaceholderPage } from "./pages/RoadmapPlaceholderPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -182,7 +183,6 @@ export function App() {
             <span className="nav-item-left">
               <Brain size={15} /> 记忆库
             </span>
-            <span className="nav-tag">M2</span>
           </button>
 
           <button
@@ -253,78 +253,68 @@ export function App() {
           </div>
         </header>
 
-        <div className="page-scroll">
-          {page === "dashboard" && (
-            <DashboardPage
-              config={config}
-              engineStatus={engineStatus}
-              counts={counts}
-              onRefreshStatus={refreshStatus}
-              onOpenSearch={() => setSearchOpen(true)}
-              onNavigate={(target) => setPage(target)}
-            />
-          )}
+        {page === "memory" ? (
+          <div style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+            <MemoryHubPage engineStatus={engineStatus} />
+          </div>
+        ) : (
+          <div className="page-scroll">
+            {page === "dashboard" && (
+              <DashboardPage
+                config={config}
+                engineStatus={engineStatus}
+                counts={counts}
+                onRefreshStatus={refreshStatus}
+                onOpenSearch={() => setSearchOpen(true)}
+                onNavigate={(target) => setPage(target)}
+              />
+            )}
 
-          {page === "settings" && (
-            <SettingsPage
-              initialConfig={config}
-              initialHasKey={hasKey}
-              onConfigSaved={(savedCfg, savedHasKey) => {
-                setConfig(savedCfg);
-                setHasKey(savedHasKey);
-              }}
-              onReopenWizard={() => setForceWizard(true)}
-            />
-          )}
+            {page === "settings" && (
+              <SettingsPage
+                initialConfig={config}
+                initialHasKey={hasKey}
+                onConfigSaved={(savedCfg, savedHasKey) => {
+                  setConfig(savedCfg);
+                  setHasKey(savedHasKey);
+                }}
+                onReopenWizard={() => setForceWizard(true)}
+              />
+            )}
 
-          {page === "memory" && (
-            <RoadmapPlaceholderPage
-              milestone="M2"
-              title="记忆库可视化与治理"
-              subtitle="对齐 EverMe 透明可控体验：4+2 记忆树、溯源链、受控锁保护与 Git Diff 回滚"
-              specFile="docs/shoushou-ever/03_记忆库可视化与治理设计.md"
-              engineStatus={engineStatus}
-              features={[
-                "个人画像（Profile）、行为习惯（Behaviors）、情景记忆（Episodic）、前瞻计划（Foresights）+ Agent Skills/Cases 视图",
-                "受控 OME 治理调度窗口 + Lock Guard 锁定防覆盖 + Suggestion 审批队列",
-                "本地 .git 自动快照、红绿 Diff 对比与一键回滚（联动 Cascade 索引刷新）",
-                "入口前置硬拦截/脱敏规则与画像忽略主题（do_not_record）分层管理",
-              ]}
-            />
-          )}
+            {page === "knowledge" && (
+              <RoadmapPlaceholderPage
+                milestone="M3"
+                title="知识库管理工作台"
+                subtitle="基于 EverOS Knowledge v2 的 L0/L1/L2 结构化知识管理与多模态解析"
+                specFile="docs/shoushou-ever/04_知识库管理设计.md"
+                engineStatus={engineStatus}
+                features={[
+                  ".taxonomy.md 分类体系可视化编辑与热更新（个人中文分类预设）",
+                  "多模态文档拖拽上传、任务队列进度条与 LibreOffice 系统依赖自动检测",
+                  "严格对齐 TopicOverviewDTO / TopicDetailResponse 的大纲树阅览与在线修订",
+                  "无本地 Rerank 时自动展示能力提示并无缝降级为本地 Markdown 关键词检索",
+                ]}
+              />
+            )}
 
-          {page === "knowledge" && (
-            <RoadmapPlaceholderPage
-              milestone="M3"
-              title="知识库管理工作台"
-              subtitle="基于 EverOS Knowledge v2 的 L0/L1/L2 结构化知识管理与多模态解析"
-              specFile="docs/shoushou-ever/04_知识库管理设计.md"
-              engineStatus={engineStatus}
-              features={[
-                ".taxonomy.md 分类体系可视化编辑与热更新（个人中文分类预设）",
-                "多模态文档拖拽上传、任务队列进度条与 LibreOffice 系统依赖自动检测",
-                "严格对齐 TopicOverviewDTO / TopicDetailResponse 的大纲树阅览与在线修订",
-                "无本地 Rerank 时自动展示能力提示并无缝降级为本地 Markdown 关键词检索",
-              ]}
-            />
-          )}
-
-          {page === "connectors" && (
-            <RoadmapPlaceholderPage
-              milestone="M4"
-              title="连接器中心"
-              subtitle="一键打通 Codex、Antigravity、Claude Code、Cursor 与 Obsidian Vault"
-              specFile="docs/shoushou-ever/05_连接器中心设计.md"
-              engineStatus={engineStatus}
-              features={[
-                "自动探测本机 Codex / Antigravity / Claude Code / Cursor，写入前自动备份并一键配置 MCP",
-                "历史会话扫描 + 隐私勾选预览 + 限速批量抽取入库",
-                "Obsidian Vault 多目录规则（对话记忆模式 / 知识库模式 / 忽略规则）+ 入口前置脱敏 + 30 秒防抖增量同步",
-                "作用域一致且默认只读的 Obsidian 反向映射（防循环 canonicalize 保护）",
-              ]}
-            />
-          )}
-        </div>
+            {page === "connectors" && (
+              <RoadmapPlaceholderPage
+                milestone="M4"
+                title="连接器中心"
+                subtitle="一键打通 Codex、Antigravity、Claude Code、Cursor 与 Obsidian Vault"
+                specFile="docs/shoushou-ever/05_连接器中心设计.md"
+                engineStatus={engineStatus}
+                features={[
+                  "自动探测本机 Codex / Antigravity / Claude Code / Cursor，写入前自动备份并一键配置 MCP",
+                  "历史会话扫描 + 隐私勾选预览 + 限速批量抽取入库",
+                  "Obsidian Vault 多目录规则（对话记忆模式 / 知识库模式 / 忽略规则）+ 入口前置脱敏 + 30 秒防抖增量同步",
+                  "作用域一致且默认只读的 Obsidian 反向映射（防循环 canonicalize 保护）",
+                ]}
+              />
+            )}
+          </div>
+        )}
       </main>
 
       <CommandPalette

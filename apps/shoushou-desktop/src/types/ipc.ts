@@ -136,3 +136,166 @@ export interface UnifiedSearchResponse {
   knowledgeDegradedReason: string | null;
   memoryError: string | null;
 }
+
+// ── M2: Memory Hub & Governance Types ────────────────────────────────────────
+
+export type MemoryCategoryKey =
+  | "profile"
+  | "behaviors"
+  | "episodic"
+  | "foresights"
+  | "skills"
+  | "cases";
+
+export type ReviewMode = "auto_with_locks" | "strict_pre_approval";
+
+export interface MemoryTraceability {
+  channel: string;
+  sessionId: string | null;
+  parentId: string | null;
+  evidence: string | null;
+  atomicFacts: string[];
+}
+
+export interface MemoryItem {
+  id: string;
+  category: MemoryCategoryKey;
+  subGroup: string | null;
+  title: string;
+  summary: string;
+  content: string;
+  relPath: string;
+  entryKey: string;
+  timestamp: string | null;
+  locked: boolean;
+  lockReason: string | null;
+  editable: boolean;
+  traceability: MemoryTraceability;
+}
+
+export interface MemoryCategoryCounts {
+  profile: number;
+  behaviors: number;
+  episodic: number;
+  foresights: number;
+  skills: number;
+  cases: number;
+}
+
+export interface DoNotRecordItem {
+  topic: string;
+  observedAt: string | null;
+}
+
+export interface MemoryHubSnapshot {
+  counts: MemoryCategoryCounts;
+  items: MemoryItem[];
+  doNotRecord: DoNotRecordItem[];
+}
+
+export interface ExportResult {
+  format: string;
+  outputPath: string;
+  itemCount: number;
+}
+
+export interface QuickAddMemoryResult {
+  blocked: boolean;
+  blockedBy: string | null;
+  appliedRedactions: string[];
+  sessionId: string | null;
+  commitHash: string | null;
+}
+
+export interface GovernanceOverview {
+  reviewMode: ReviewMode;
+  controlledOmeEnabled: boolean;
+  pendingSuggestionCount: number;
+  lockCount: number;
+  ingressRuleCount: number;
+}
+
+export interface MemoryLock {
+  lockId: string;
+  targetType: string;
+  targetPath: string;
+  entryKey: string;
+  lockedContent: string;
+  lockedAt: string;
+  reason: string | null;
+}
+
+export interface MemorySuggestion {
+  suggestionId: string;
+  targetPath: string;
+  entryKey: string;
+  title: string;
+  beforeContent: string;
+  afterContent: string;
+  sourceStrategy: string;
+  evidence: string | null;
+  status: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface ControlledRunReport {
+  strategy: string;
+  reviewMode: ReviewMode;
+  omeStatus: string;
+  autoCommittedFiles: string[];
+  stagedSuggestions: MemorySuggestion[];
+  protectedLockedFiles: string[];
+  commitHash: string | null;
+}
+
+export type ResolveAction =
+  | "accept"
+  | "accept_and_lock"
+  | "edit_and_accept"
+  | "reject";
+
+export interface ResolveSuggestionRequest {
+  suggestionId: string;
+  action: ResolveAction;
+  editedContent?: string | null;
+  lockReason?: string | null;
+  addIngressBlockPattern?: string | null;
+  addDoNotRecordTopic?: string | null;
+}
+
+export interface IngressRule {
+  ruleId: string;
+  name: string;
+  pattern: string;
+  isRegex: boolean;
+  action: "block" | "redact";
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface IngressFilterOutcome {
+  blocked: boolean;
+  blockedBy: string | null;
+  sanitizedText: string;
+  appliedRedactions: string[];
+}
+
+export interface GitCommitSummary {
+  hash: string;
+  shortHash: string;
+  message: string;
+  timestamp: string;
+  files: string[];
+}
+
+export interface GitDiffLine {
+  kind: "add" | "del" | "hunk" | "meta" | "ctx";
+  text: string;
+}
+
+export interface GitCommitDiff {
+  hash: string;
+  message: string;
+  lines: GitDiffLine[];
+}

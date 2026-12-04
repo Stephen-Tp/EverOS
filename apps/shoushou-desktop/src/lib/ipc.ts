@@ -1,13 +1,27 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ControlledRunReport,
   DesktopConfig,
+  DoNotRecordItem,
   EngineStatus,
+  ExportResult,
+  GitCommitDiff,
+  GitCommitSummary,
+  GovernanceOverview,
+  IngressFilterOutcome,
+  IngressRule,
   LoadedConfigPayload,
+  MemoryHubSnapshot,
+  MemoryLock,
+  MemorySuggestion,
   ModelDoctorReport,
   ModelRoutingConfig,
   ModelTemplateId,
   OllamaModelInfo,
   OverviewCounts,
+  QuickAddMemoryResult,
+  ResolveSuggestionRequest,
+  ReviewMode,
   StorageValidationResult,
   UnifiedSearchResponse,
 } from "../types/ipc";
@@ -330,5 +344,326 @@ export const ipc = {
         : null,
       memoryError: null,
     };
+  },
+
+  // ── M2: Memory Hub ───────────────────────────────────────────────────────
+
+  async memoryLoadHub(): Promise<MemoryHubSnapshot> {
+    if (isTauriRuntime()) {
+      return invoke("memory_load_hub");
+    }
+    return {
+      counts: { profile: 2, behaviors: 1, episodic: 2, foresights: 1, skills: 1, cases: 0 },
+      items: [
+        {
+          id: "profile_main_stephen",
+          category: "profile",
+          subGroup: "核心画像 (user.md)",
+          title: "stephen 的个人核心画像",
+          summary: "正在基于开源 EverOS 构建本地优先个人记忆中枢「兽兽Ever」，偏好 DeepSeek API + 本地 Ollama。",
+          content:
+            "---\nid: profile_stephen\ntype: user_profile\nschema_version: 1\nuser_id: stephen\ntrack: user\nsummary: 正在构建本地优先个人记忆中枢「兽兽Ever」\n---\n正在基于开源 EverOS 构建本地优先个人记忆中枢「兽兽Ever」，偏好 DeepSeek API 配合本地 Ollama 向量化。",
+          relPath: "personal/global/users/stephen/user.md",
+          entryKey: "file",
+          timestamp: "2026-12-04 17:10",
+          locked: true,
+          lockReason: "核心技术路线锁定",
+          editable: true,
+          traceability: {
+            channel: "EverOS Profile",
+            sessionId: null,
+            parentId: null,
+            evidence: "由 EverOS 画像抽取器维护，支持直接编辑与 Lock 锁保护",
+            atomicFacts: [],
+          },
+        },
+        {
+          id: "ep_20261204_001",
+          category: "episodic",
+          subGroup: "2026-12-04",
+          title: "确定采用 DeepSeek API + 本地 qwen3-embedding:0.6b",
+          summary: "明确不走阿里云百炼，后台 LLM 走 DeepSeek，向量化走本地 Ollama 保护搜索隐私。",
+          content:
+            "**session_id**: antigravity:sess-01\n**subject**: 确定采用 DeepSeek API + 本地向量化\n\n明确不走百炼，后台抽取走 DeepSeek API，搜索向量化与重排留在本地 127.0.0.1。",
+          relPath: "personal/global/users/stephen/episodes/episode-2026-12-04.md",
+          entryKey: "ep_20261204_00000001",
+          timestamp: "2026-12-04",
+          locked: false,
+          lockReason: null,
+          editable: true,
+          traceability: {
+            channel: "Antigravity",
+            sessionId: "antigravity:sess-01",
+            parentId: "mc_001",
+            evidence: null,
+            atomicFacts: ["使用 DeepSeek API 替代 OpenRouter/百炼", "本地运行 qwen3-embedding:0.6b"],
+          },
+        },
+      ],
+      doNotRecord: [{ topic: "临时测试密码", observedAt: "2026-12-04T09:00:00Z" }],
+    };
+  },
+
+  async memoryUpdateMarkdown(
+    relPath: string,
+    entryKey: string,
+    newContent: string,
+    forceUnlock = false
+  ): Promise<string | null> {
+    if (isTauriRuntime()) {
+      return invoke("memory_update_markdown", {
+        relPath,
+        entryKey,
+        newContent,
+        forceUnlock,
+      });
+    }
+    return "preview-commit-1";
+  },
+
+  async memorySaveCustomDoc(
+    kind: "behaviors" | "foresights",
+    content: string
+  ): Promise<string | null> {
+    if (isTauriRuntime()) {
+      return invoke("memory_save_custom_doc", { kind, content });
+    }
+    return "preview-custom-1";
+  },
+
+  async memoryQuickAdd(
+    content: string,
+    sourcePrefix = "shoushou"
+  ): Promise<QuickAddMemoryResult> {
+    if (isTauriRuntime()) {
+      return invoke("memory_quick_add", { content, sourcePrefix });
+    }
+    return {
+      blocked: false,
+      blockedBy: null,
+      appliedRedactions: [],
+      sessionId: `${sourcePrefix}:preview`,
+      commitHash: "preview-add-1",
+    };
+  },
+
+  async memoryExportAll(format: "md" | "json"): Promise<ExportResult> {
+    if (isTauriRuntime()) {
+      return invoke("memory_export_all", { format });
+    }
+    return {
+      format,
+      outputPath: `/Volumes/SSD/EverOS-data/.shoushou/exports/preview.${format}`,
+      itemCount: 2,
+    };
+  },
+
+  async memoryAddDoNotRecord(topic: string): Promise<DoNotRecordItem[]> {
+    if (isTauriRuntime()) {
+      return invoke("memory_add_do_not_record", { topic });
+    }
+    return [{ topic, observedAt: new Date().toISOString() }];
+  },
+
+  async memoryRemoveDoNotRecord(topic: string): Promise<DoNotRecordItem[]> {
+    if (isTauriRuntime()) {
+      return invoke("memory_remove_do_not_record", { topic });
+    }
+    return [];
+  },
+
+  // ── M2: Governance, Locks, Suggestions, Privacy & Git ────────────────────
+
+  async governanceGetOverview(): Promise<GovernanceOverview> {
+    if (isTauriRuntime()) {
+      return invoke("governance_get_overview");
+    }
+    return {
+      reviewMode: "auto_with_locks",
+      controlledOmeEnabled: true,
+      pendingSuggestionCount: 1,
+      lockCount: 1,
+      ingressRuleCount: 1,
+    };
+  },
+
+  async governanceSetReviewMode(mode: ReviewMode): Promise<ReviewMode> {
+    if (isTauriRuntime()) {
+      return invoke("governance_set_review_mode", { mode });
+    }
+    return mode;
+  },
+
+  async governanceSetControlledOme(enabled: boolean): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return invoke("governance_set_controlled_ome", { enabled });
+    }
+    return enabled;
+  },
+
+  async governanceLockEntry(
+    targetType: string,
+    targetPath: string,
+    entryKey: string,
+    lockedContent: string,
+    reason?: string
+  ): Promise<MemoryLock> {
+    if (isTauriRuntime()) {
+      return invoke("governance_lock_entry", {
+        targetType,
+        targetPath,
+        entryKey,
+        lockedContent,
+        reason: reason ?? null,
+      });
+    }
+    return {
+      lockId: "preview-lock",
+      targetType,
+      targetPath,
+      entryKey,
+      lockedContent,
+      lockedAt: new Date().toISOString(),
+      reason: reason ?? null,
+    };
+  },
+
+  async governanceUnlockEntry(
+    targetPath: string,
+    entryKey: string
+  ): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return invoke("governance_unlock_entry", { targetPath, entryKey });
+    }
+    return true;
+  },
+
+  async governanceListSuggestions(status?: string): Promise<MemorySuggestion[]> {
+    if (isTauriRuntime()) {
+      return invoke("governance_list_suggestions", { status: status ?? null });
+    }
+    return [];
+  },
+
+  async governanceResolveSuggestion(
+    req: ResolveSuggestionRequest
+  ): Promise<string | null> {
+    if (isTauriRuntime()) {
+      return invoke("governance_resolve_suggestion", { req });
+    }
+    return "preview-resolve-1";
+  },
+
+  async governanceRunControlledOme(
+    strategy?: string
+  ): Promise<ControlledRunReport> {
+    if (isTauriRuntime()) {
+      return invoke("governance_run_controlled_ome", {
+        strategy: strategy ?? null,
+      });
+    }
+    return {
+      strategy: strategy ?? "extract_user_profile",
+      reviewMode: "auto_with_locks",
+      omeStatus: "ok",
+      autoCommittedFiles: [],
+      stagedSuggestions: [],
+      protectedLockedFiles: [],
+      commitHash: null,
+    };
+  },
+
+  async governanceListIngressRules(): Promise<IngressRule[]> {
+    if (isTauriRuntime()) {
+      return invoke("governance_list_ingress_rules");
+    }
+    return [
+      {
+        ruleId: "r-builtin",
+        name: "API密钥自动脱敏",
+        pattern: "(sk-[A-Za-z0-9_\\-]{16,}|ghp_[A-Za-z0-9]{20,})",
+        isRegex: true,
+        action: "redact",
+        enabled: true,
+        createdAt: "2026-12-04T00:00:00Z",
+      },
+    ];
+  },
+
+  async governanceUpsertIngressRule(params: {
+    ruleId?: string;
+    name: string;
+    pattern: string;
+    isRegex: boolean;
+    action: "block" | "redact";
+    enabled: boolean;
+  }): Promise<IngressRule> {
+    if (isTauriRuntime()) {
+      return invoke("governance_upsert_ingress_rule", {
+        ruleId: params.ruleId ?? null,
+        name: params.name,
+        pattern: params.pattern,
+        isRegex: params.isRegex,
+        action: params.action,
+        enabled: params.enabled,
+      });
+    }
+    return {
+      ruleId: params.ruleId ?? "r-new",
+      name: params.name,
+      pattern: params.pattern,
+      isRegex: params.isRegex,
+      action: params.action,
+      enabled: params.enabled,
+      createdAt: new Date().toISOString(),
+    };
+  },
+
+  async governanceDeleteIngressRule(ruleId: string): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return invoke("governance_delete_ingress_rule", { ruleId });
+    }
+    return true;
+  },
+
+  async governanceTestIngressFilter(
+    sampleText: string
+  ): Promise<IngressFilterOutcome> {
+    if (isTauriRuntime()) {
+      return invoke("governance_test_ingress_filter", { sampleText });
+    }
+    return {
+      blocked: false,
+      blockedBy: null,
+      sanitizedText: sampleText,
+      appliedRedactions: [],
+    };
+  },
+
+  async governanceListCommits(limit = 30): Promise<GitCommitSummary[]> {
+    if (isTauriRuntime()) {
+      return invoke("governance_list_commits", { limit });
+    }
+    return [];
+  },
+
+  async governanceGetCommitDiff(commitHash: string): Promise<GitCommitDiff> {
+    if (isTauriRuntime()) {
+      return invoke("governance_get_commit_diff", { commitHash });
+    }
+    return { hash: commitHash, message: "preview", lines: [] };
+  },
+
+  async governanceRollbackCommit(
+    commitHash: string,
+    relFile?: string
+  ): Promise<string | null> {
+    if (isTauriRuntime()) {
+      return invoke("governance_rollback_commit", {
+        commitHash,
+        relFile: relFile ?? null,
+      });
+    }
+    return "preview-rollback";
   },
 };
