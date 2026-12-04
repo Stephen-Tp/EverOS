@@ -36,7 +36,7 @@ updated: 2026-12-03
 - **一份记忆，全 Agent 共享**：Codex、Antigravity 等 Agent 共享同一份本地记忆池，无缝接力。
 - **可见、可改、可锁、可回滚**：每一条记忆都有 Markdown 真源、可追溯来源对话、可手动修正与锁定，AI 改坏可一键 Diff 回滚。
 - **笔记与记忆融合**：Obsidian 既是知识输入源，也可以直接查看 EverOS 沉淀出的结构化记忆。
-- **低成本与高隐私**：全部数据默认存储在本地（支持外置 SSD 路径 `/Volumes/SSD/EverOS`），推理模型支持本地 Ollama/MLX 与国产低价 API 自由组合。
+- **低成本与高隐私**：全部数据默认存储在本地（支持外置 SSD 独立数据目录 `/Volumes/SSD/EverOS-data`），推理模型支持 **DeepSeek API + 本地 Ollama/MLX** 自由组合，并明确标注每套方案的数据外发边界。
 
 ### 2.2 核心设计原则
 1. **Markdown-First**：继承 EverOS 哲学，Markdown 文件永远是唯一事实来源（Source of Truth），SQLite / LanceDB 仅为可随时重建的派生索引。
@@ -56,7 +56,7 @@ updated: 2026-12-03
 | **记忆库可视化与治理** | 对齐 EverMe 的四分类记忆树（Profile / Behaviors / Episodic / Foresights）+ Agent Skills/Cases 视图；记忆全文与混合搜索；记忆溯源卡片；Markdown 内联编辑；**手动锁定（Lock）**；**AI 变更建议审批（Suggestion）**；**Git 快照 Diff 对比与一键回滚**；一键导出 | [[03_记忆库可视化与治理设计]] |
 | **知识库管理** | L0 分类（`.taxonomy.md` 可视化增删改）→ L1 文档列表 → L2 Topic 树三级浏览；拖拽上传 MD/PDF/Office/图片等文档；Topic 内容查看与编辑；混合检索与原文跳转 | [[04_知识库管理设计]] |
 | **连接器中心** | **Agent 连接器**：自动探测本机 Codex、Antigravity（及 Claude Code/Cursor），一键安装/卸载 `everos-mcp` 配置与诊断（Doctor）；**历史会话导入器**：扫描本机历史会话，预览勾选后分批抽取记忆；**Obsidian 连接器**：配置 Vault 指定目录监听增量同步入库，支持将 EverOS 记忆区反向映射至 Obsidian 查看 | [[05_连接器中心设计]] |
-| **模型与成本中心** | 图形化管理 `everos.toml` 与 `ome.toml`；预置「纯本地 Ollama/MLX」「百炼 DashScope」「混合模式」模板；按任务粒度配置模型与连接测试 | [[06_模型与本地Agent混合驱动方案]] |
+| **模型与成本中心** | 图形化管理 `everos.toml` 与 `ome.toml`；预置「DeepSeek + 本地向量/重排（推荐）」「DeepSeek + 纯本地向量（轻量降级）」「纯本地 Ollama/MLX 离线」模板；按任务粒度配置模型、数据外发提示与连接测试 | [[06_模型与本地Agent混合驱动方案]] |
 
 ### 3.2 二期（Post-MVP）演进规划
 
@@ -72,8 +72,8 @@ updated: 2026-12-03
 
 ### 旅程 A：首次冷启动（5 分钟跑通）
 1. 用户打开「兽兽Ever」macOS 应用。
-2. **步骤 1（存储路径）**：选择记忆根目录（默认 `~/.everos`，可选外置 SSD 如 `/Volumes/SSD/EverOS/data`）。
-3. **步骤 2（模型配置）**：选择预设模板（如「本地 Ollama + 百炼 DashScope 混合模式」或「纯本地 Ollama」），点击「测试连通性」，验证 LLM / Embedding / Rerank 状态。
+2. **步骤 1（存储路径）**：选择记忆根目录（默认 `~/.everos`，可选外置 SSD 独立数据目录如 `/Volumes/SSD/EverOS-data`，禁止选在源码仓库目录内）。
+3. **步骤 2（模型配置）**：选择预设模板（如「DeepSeek API + 本地 Ollama 向量/重排」或「纯本地 Ollama 离线模式」），点击「测试连通性」，验证 LLM / Embedding / Rerank 状态。
 4. **步骤 3（连接器自动发现）**：应用自动检测本机已安装的 Codex、Antigravity 与常用 Obsidian 路径，用户勾选需要接入的对象，一键完成 MCP 注册与 Obsidian 目录绑定。
 5. **完成**：自动启动本地 EverOS 服务并进入主工作台，顶部状态栏显示绿色 `Engine Online`。
 
